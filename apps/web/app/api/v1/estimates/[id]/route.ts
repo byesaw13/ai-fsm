@@ -140,6 +140,8 @@ const patchEstimateSchema = z.object({
   room_specs: z.array(z.record(z.unknown())).optional(),
   shopping_list_json: z.record(z.unknown()).optional(),
   updated_at: z.string().min(1).max(80).optional(),
+  /** Why the owner changed a price adjustment. Stored only in the audit row (TASK-261). */
+  adjustment_reason: z.string().trim().min(1).max(500).optional(),
 }).superRefine((input, ctx) => {
   if (
     input.labor_hours_low != null &&

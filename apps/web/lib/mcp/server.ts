@@ -39,7 +39,7 @@ export function toolErrorMessage(err: unknown, traceId: string): string {
 
 /**
  * An MCP server bound to one authenticated owner session, with every tool in
- * `tools/index.ts`. Tool errors come back as `isError` results, not crashes, and never leak
+ * `tools/index.ts` (reads in a read-only session, writes through /api/v1). Tool errors come back as `isError` results, not crashes, and never leak
  * internals (see toolErrorMessage).
  */
 export function createMcpServer(session: Session): McpServer {
@@ -55,7 +55,11 @@ export function createMcpServer(session: Session): McpServer {
       },
       async (args) => {
         try {
-          const result = await withReadOnlySession(session, (exec) => tool.run(exec, session, args));
+          // Write tools never get a DB handle: they only call /api/v1 routes.
+          const result =
+            tool.kind === "write"
+              ? await tool.run(session, args)
+              : await withReadOnlySession(session, (exec) => tool.run(exec, session, args));
           return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
         } catch (err) {
           const message = toolErrorMessage(err, session.traceId);

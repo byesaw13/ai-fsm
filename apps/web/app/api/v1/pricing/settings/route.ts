@@ -46,8 +46,9 @@ export const GET = withRole(["owner", "admin", "tech"], async (_req: NextRequest
     await client.query(
       `SELECT set_config('app.current_user_id', $1, true),
               set_config('app.current_account_id', $2, true),
-              set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role]
+              set_config('app.current_role', $3, true),
+              set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""]
     );
     const settings = await loadPricingSettings(client, session.accountId);
     await client.query("COMMIT");
@@ -113,8 +114,9 @@ export const PATCH = withRole(["owner", "admin"], async (request: NextRequest, s
     await client.query(
       `SELECT set_config('app.current_user_id', $1, true),
               set_config('app.current_account_id', $2, true),
-              set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role]
+              set_config('app.current_role', $3, true),
+              set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""]
     );
 
     const current = await loadPricingSettings(client, session.accountId);

@@ -40,6 +40,11 @@ const URL_MCP = "http://localhost/api/mcp";
 const TOKEN = "mcp-integration-token-0123456789-abcdef";
 
 const EXPECTED_TOOLS = [
+  "add_note",
+  "add_owner_adjustment",
+  "book_visit",
+  "create_draft_estimate",
+  "events_since",
   "get_client_communications",
   "get_client_summary",
   "get_daily_operations_log",
@@ -52,10 +57,18 @@ const EXPECTED_TOOLS = [
   "list_open_estimates",
   "list_unpaid_invoices",
   "list_visits",
+  "price_estimate",
   "search_clients",
   "search_materials_price_book",
   "search_price_book",
+  "update_estimate_lines",
+  "update_price_book_item",
+  "update_pricing_setting",
 ];
+const WRITE_TOOLS = new Set([
+  "add_note", "add_owner_adjustment", "book_visit", "create_draft_estimate",
+  "update_estimate_lines", "update_price_book_item", "update_pricing_setting",
+]);
 
 /** Route the SDK client's HTTP calls straight into the route handlers. */
 const routeFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -285,12 +298,15 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     expect((named as Exclude<typeof named, Response>).client).toBe("claude-code");
   });
 
-  it("lists the 15 read tools, each readOnlyHint: true", async () => {
+  it("lists the 17 read tools (readOnlyHint) and 7 write tools (destructiveHint)", async () => {
     const client = await connect(auth);
     try {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual(EXPECTED_TOOLS);
-      for (const t of tools) expect(t.annotations?.readOnlyHint).toBe(true);
+      for (const t of tools) {
+        if (WRITE_TOOLS.has(t.name)) expect(t.annotations?.destructiveHint).toBe(true);
+        else expect(t.annotations?.readOnlyHint).toBe(true);
+      }
     } finally {
       await client.close();
     }

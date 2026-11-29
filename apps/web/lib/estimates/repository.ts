@@ -83,6 +83,8 @@ export interface PatchEstimateInput {
   scope_assumptions?: string | null;
   room_specs?: Record<string, unknown>[] | null;
   shopping_list_json?: Record<string, unknown> | null;
+  /** Owner's reason for a price adjustment; kept only in the audit row's new_value. */
+  adjustment_reason?: string;
 }
 
 interface SessionContext {

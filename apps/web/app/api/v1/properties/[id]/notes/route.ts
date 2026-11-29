@@ -4,6 +4,7 @@ import { withAuth } from "../../../../../../lib/auth/middleware";
 import type { AuthSession } from "../../../../../../lib/auth/middleware";
 import { query, queryOne, getPool } from "../../../../../../lib/db";
 import { logger } from "../../../../../../lib/logger";
+import { appendAuditLog } from "../../../../../../lib/db/audit";
 
 export const dynamic = "force-dynamic";
 
@@ -75,8 +76,9 @@ export const POST = withAuth(async (request: NextRequest, session: AuthSession) 
     await client.query(
       `SELECT set_config('app.current_user_id', $1, true),
               set_config('app.current_account_id', $2, true),
-              set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role]
+              set_config('app.current_role', $3, true),
+              set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""]
     );
 
     const prop = await client.query(
@@ -102,6 +104,16 @@ export const POST = withAuth(async (request: NextRequest, session: AuthSession) 
         d.pinned, d.visit_id ?? null, session.userId,
       ]
     );
+
+    await appendAuditLog(client, {
+      account_id: session.accountId,
+      entity_type: "property_note",
+      entity_id: rows[0].id,
+      action: "insert",
+      actor_id: session.userId,
+      trace_id: session.traceId,
+      new_value: { property_id: pid, source: d.source, pinned: d.pinned, visit_id: d.visit_id ?? null },
+    });
 
     await client.query("COMMIT");
     return NextResponse.json({ data: rows[0] }, { status: 201 });

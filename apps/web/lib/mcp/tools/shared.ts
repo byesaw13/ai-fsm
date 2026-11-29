@@ -20,3 +20,6 @@ export function durationMinutes(
   if (Number.isNaN(start) || Number.isNaN(end)) return null;
   return Math.max(0, Math.round((end - start) / 60000));
 }
+
+/** Write tools: connector apps ask the user before calling them. */
+export const DESTRUCTIVE = { destructiveHint: true } as const;

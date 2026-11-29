@@ -23,6 +23,7 @@ export interface Executor {
  * safe to call directly in tests.
  */
 export interface ToolModule {
+  kind?: "read";
   name: string;
   title: string;
   description: string;
@@ -30,6 +31,25 @@ export interface ToolModule {
   annotations: ToolAnnotations;
   run(exec: Executor, ctx: Session, input: unknown): Promise<unknown>;
 }
+
+/**
+ * A write tool. It never touches the database itself: `run` calls ai-fsm's own
+ * /api/v1 route handlers (see ../internal-api.ts), so the route's validation,
+ * pricing and audit log apply. `routes` lists every path template it may call,
+ * so a test can prove none of them sends anything to a customer.
+ */
+export interface WriteToolModule {
+  kind: "write";
+  name: string;
+  title: string;
+  description: string;
+  inputShape: ZodRawShape;
+  annotations: ToolAnnotations;
+  routes: string[];
+  run(ctx: Session, input: unknown): Promise<unknown>;
+}
+
+export type AnyToolModule = ToolModule | WriteToolModule;
 
 /**
  * An error the caller may see verbatim (e.g. not found). Any other error is

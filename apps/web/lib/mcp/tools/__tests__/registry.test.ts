@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { tools } from "../index";
+import { readTools, tools, writeTools } from "../index";
+import { CUSTOMER_SEND_PATH } from "../../internal-api";
 
 const EXPECTED = [
   "get_client_summary",
@@ -18,13 +19,44 @@ const EXPECTED = [
   "search_materials_price_book",
   "get_pricing_settings",
   "get_client_communications",
+  "price_estimate",
+  "events_since",
+];
+
+const EXPECTED_WRITE = [
+  "create_draft_estimate",
+  "update_estimate_lines",
+  "add_owner_adjustment",
+  "book_visit",
+  "update_pricing_setting",
+  "update_price_book_item",
+  "add_note",
 ];
 
 describe("tool registry", () => {
-  it("exposes exactly the fifteen read-only tools", () => {
-    const names = tools.map((t) => t.name);
-    expect(new Set(names)).toEqual(new Set(EXPECTED));
-    expect(names.length).toBe(EXPECTED.length);
+  it("exposes exactly the seventeen read tools and seven write tools", () => {
+    expect(readTools.map((t) => t.name).sort()).toEqual([...EXPECTED].sort());
+    expect(writeTools.map((t) => t.name).sort()).toEqual([...EXPECTED_WRITE].sort());
+    expect(tools.length).toBe(EXPECTED.length + EXPECTED_WRITE.length);
+  });
+
+  it("read tools are readOnlyHint, write tools destructiveHint", () => {
+    for (const t of readTools) expect(t.annotations).toEqual({ readOnlyHint: true });
+    for (const t of writeTools) {
+      expect(t.kind).toBe("write");
+      expect(t.annotations).toEqual({ destructiveHint: true });
+    }
+  });
+
+  it("no write tool targets a route that sends to a customer", () => {
+    for (const t of writeTools) {
+      expect(t.routes.length).toBeGreaterThan(0);
+      for (const route of t.routes) {
+        expect(route).toMatch(/^(GET|POST|PATCH) \/api\/v1\//);
+        expect(route, `${t.name} -> ${route}`).not.toMatch(/send|sms|email|portal|outbox/);
+      }
+    }
+    expect(CUSTOMER_SEND_PATH.test("/api/v1/estimates/x/send")).toBe(true);
   });
 
   it("every tool has unique name, description, and a valid zod input shape", () => {
@@ -36,7 +68,6 @@ describe("tool registry", () => {
       expect(t.description.length).toBeGreaterThan(10);
       // inputShape must build a valid zod object
       expect(() => z.object(t.inputShape)).not.toThrow();
-      expect(t.annotations).toEqual({ readOnlyHint: true });
     }
   });
 });

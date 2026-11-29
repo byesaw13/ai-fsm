@@ -1,4 +1,4 @@
-import type { ToolModule } from "./types";
+import type { AnyToolModule, ToolModule, WriteToolModule } from "./types";
 import searchClients from "./search-clients";
 import getClientSummary from "./get-client-summary";
 import getInvoiceStatus from "./get-invoice-status";
@@ -14,9 +14,18 @@ import searchPriceBook from "./search-price-book";
 import searchMaterialsPriceBook from "./search-materials-price-book";
 import getPricingSettings from "./get-pricing-settings";
 import getClientCommunications from "./get-client-communications";
+import priceEstimate from "./price-estimate";
+import eventsSince from "./events-since";
+import createDraftEstimate from "./write/create-draft-estimate";
+import updateEstimateLines from "./write/update-estimate-lines";
+import addOwnerAdjustment from "./write/add-owner-adjustment";
+import bookVisit from "./write/book-visit";
+import updatePricingSetting from "./write/update-pricing-setting";
+import updatePriceBookItem from "./write/update-price-book-item";
+import addNote from "./write/add-note";
 
-/** All read-only tools exposed by the server, in a stable order. */
-export const tools: ToolModule[] = [
+/** Read-only tools: run in a read-only, RLS-scoped transaction. */
+export const readTools: ToolModule[] = [
   searchClients,
   getClientSummary,
   getInvoiceStatus,
@@ -32,6 +41,22 @@ export const tools: ToolModule[] = [
   searchMaterialsPriceBook,
   getPricingSettings,
   getClientCommunications,
+  priceEstimate,
+  eventsSince,
 ];
 
-export type { ToolModule };
+/** Write tools: call /api/v1 routes only (never SQL), destructiveHint: true. */
+export const writeTools: WriteToolModule[] = [
+  createDraftEstimate,
+  updateEstimateLines,
+  addOwnerAdjustment,
+  bookVisit,
+  updatePricingSetting,
+  updatePriceBookItem,
+  addNote,
+];
+
+/** Every tool exposed by the server, in a stable order. */
+export const tools: AnyToolModule[] = [...readTools, ...writeTools];
+
+export type { AnyToolModule, ToolModule, WriteToolModule };
