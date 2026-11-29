@@ -57,6 +57,7 @@ object Logic {
     /** Telephony.Mms.MESSAGE_BOX_* values. */
     const val MMS_INBOX = 1
     const val MMS_SENT = 2
+    const val MMS_DRAFTS = 3
     const val MMS_OUTBOX = 4
 
     /** PDU m_type: a received picture text not downloaded yet (only its notice is stored). */
@@ -68,20 +69,23 @@ object Logic {
     const val MMS_ADDR_CC = 130
 
     /**
-     * A picture text the phone has not finished downloading or sending is
-     * waited for this long, then passed over so the scan cannot stall.
+     * A draft, a picture text still sending, or one not downloaded yet can
+     * become a sent or received text later under the same id. It is looked at
+     * again on each scan for this long, then given up on.
      */
-    const val MMS_PENDING_GRACE_MS = 60 * 60 * 1000L
+    const val MMS_REVISIT_MS = 24 * 60 * 60 * 1000L
 
     data class MmsRow(val id: Long, val box: Int, val mType: Int, val dateMs: Long) {
-        val pending: Boolean get() = box == MMS_OUTBOX || (box == MMS_INBOX && mType == MMS_NOTIFICATION_IND)
+        /** Not final yet: may still turn into a sent or received text under this id. */
+        val unsettled: Boolean
+            get() = box == MMS_DRAFTS || box == MMS_OUTBOX || (box == MMS_INBOX && mType == MMS_NOTIFICATION_IND)
     }
 
     data class MmsAddr(val address: String, val type: Int)
 
     /** "in" for a received picture or group text, "out" for a sent one, null otherwise. */
     fun mmsDirection(row: MmsRow): String? = when {
-        row.pending -> null
+        row.unsettled -> null
         row.box == MMS_INBOX -> "in"
         row.box == MMS_SENT -> "out"
         else -> null
@@ -90,14 +94,32 @@ object Logic {
     /** MMS dates are seconds; SMS and call dates are milliseconds. */
     fun mmsDateMs(seconds: Long): Long = seconds * 1000L
 
-    /** Same rule as [nextSmsCheckpoint], for picture and group texts. */
-    fun nextMmsCheckpoint(rows: List<MmsRow>, current: Long, nowMs: Long): Long {
-        var checkpoint = current
-        for (row in rows.sortedBy { it.id }) {
-            if (row.pending && nowMs - row.dateMs < MMS_PENDING_GRACE_MS) break
-            checkpoint = maxOf(checkpoint, row.id)
+    /**
+     * One MMS scan's decisions. [rows] are the rows after the checkpoint plus
+     * the rows still on the revisit list; [revisit] maps a row id to when it was
+     * first seen unsettled. The checkpoint moves past every new row, so a draft
+     * or a slow download never holds back the texts after it; unsettled rows
+     * go on the revisit list instead and are uploaded once they settle.
+     */
+    data class MmsPlan(val upload: List<MmsRow>, val revisit: Map<Long, Long>, val checkpoint: Long)
+
+    fun planMms(rows: List<MmsRow>, revisit: Map<Long, Long>, checkpoint: Long, nowMs: Long): MmsPlan {
+        val upload = mutableListOf<MmsRow>()
+        val keep = mutableMapOf<Long, Long>()
+        var next = checkpoint
+        for (row in rows.distinctBy { it.id }.sortedBy { it.id }) {
+            if (row.id > checkpoint) next = maxOf(next, row.id)
+            when {
+                mmsDirection(row) != null -> upload += row
+                row.unsettled -> {
+                    val firstSeen = revisit[row.id] ?: nowMs
+                    if (nowMs - firstSeen < MMS_REVISIT_MS) keep[row.id] = firstSeen
+                }
+                // Failed and other boxes: nothing to keep.
+            }
         }
-        return checkpoint
+        // A revisit row that no longer exists (a deleted draft) simply drops off.
+        return MmsPlan(upload, keep, next)
     }
 
     /** Who sent a received picture or group text. */

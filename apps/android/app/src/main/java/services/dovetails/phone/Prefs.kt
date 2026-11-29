@@ -46,6 +46,16 @@ class Prefs(context: Context) {
         get() = p.getLong("mms_checkpoint", -1)
         set(v) = p.edit().putLong("mms_checkpoint", v).apply()
 
+    /** MMS rows not final yet (drafts, sending, downloading) → when first seen. Looked at again each scan. */
+    var mmsRevisit: Map<Long, Long>
+        get() = (p.getString("mms_revisit", "") ?: "").split(',').mapNotNull { pair ->
+            val (id, seen) = pair.split(':').takeIf { it.size == 2 } ?: return@mapNotNull null
+            val i = id.toLongOrNull() ?: return@mapNotNull null
+            val t = seen.toLongOrNull() ?: return@mapNotNull null
+            i to t
+        }.toMap()
+        set(v) = p.edit().putString("mms_revisit", v.entries.joinToString(",") { "${it.key}:${it.value}" }).apply()
+
     /** Highest call log _id handled. -1 = never scanned. */
     var callCheckpoint: Long
         get() = p.getLong("call_checkpoint", -1)

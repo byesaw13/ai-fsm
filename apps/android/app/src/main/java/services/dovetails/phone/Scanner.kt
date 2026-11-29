@@ -93,19 +93,22 @@ class Scanner(private val context: Context, private val prefs: Prefs, private va
             )?.use { c -> if (c.moveToFirst()) c.getLong(0) else 0L } ?: 0L
         }
         val start = prefs.mmsCheckpoint
+        val revisit = prefs.mmsRevisit
         val rows = mutableListOf<Logic.MmsRow>()
-        context.contentResolver.query(
-            uri, arrayOf("_id", "msg_box", "m_type", "date"),
-            "_id > ?", arrayOf(start.toString()), "_id ASC",
-        )?.use { c ->
-            while (c.moveToNext()) {
-                rows += Logic.MmsRow(c.getLong(0), c.getInt(1), c.getInt(2), Logic.mmsDateMs(c.getLong(3)))
+        val columns = arrayOf("_id", "msg_box", "m_type", "date")
+        fun read(selection: String, args: Array<String>) {
+            context.contentResolver.query(uri, columns, selection, args, "_id ASC")?.use { c ->
+                while (c.moveToNext()) {
+                    rows += Logic.MmsRow(c.getLong(0), c.getInt(1), c.getInt(2), Logic.mmsDateMs(c.getLong(3)))
+                }
             }
         }
-        // One clock for the loop and the checkpoint, so the checkpoint never passes a row the loop skipped.
-        val now = System.currentTimeMillis()
-        for (row in rows) {
-            if (row.pending && now - row.dateMs < Logic.MMS_PENDING_GRACE_MS) break
+        read("_id > ?", arrayOf(start.toString()))
+        if (revisit.isNotEmpty()) {
+            read("_id IN (${revisit.keys.joinToString(",") { "?" }})", revisit.keys.map { it.toString() }.toTypedArray())
+        }
+        val plan = Logic.planMms(rows, revisit, start, System.currentTimeMillis())
+        for (row in plan.upload) {
             val direction = Logic.mmsDirection(row) ?: continue
             val addrs = mmsAddresses(row.id)
             val parts = mmsParts(row.id)
@@ -140,7 +143,9 @@ class Scanner(private val context: Context, private val prefs: Prefs, private va
                 }
             }
         }
-        prefs.mmsCheckpoint = Logic.nextMmsCheckpoint(rows, start, now)
+        // Queue first, then move the checkpoint and the revisit list.
+        prefs.mmsRevisit = plan.revisit
+        prefs.mmsCheckpoint = plan.checkpoint
     }
 
     private fun mmsAddresses(mmsId: Long): List<Logic.MmsAddr> {

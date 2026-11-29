@@ -104,7 +104,7 @@ class LogicTest {
         assertEquals("out", Logic.mmsDirection(Logic.MmsRow(2, Logic.MMS_SENT, 128, now)))
         assertNull(Logic.mmsDirection(Logic.MmsRow(3, Logic.MMS_INBOX, Logic.MMS_NOTIFICATION_IND, now)))
         assertNull(Logic.mmsDirection(Logic.MmsRow(4, Logic.MMS_OUTBOX, 128, now)))
-        assertNull(Logic.mmsDirection(Logic.MmsRow(5, 3, 128, now))) // draft
+        assertNull(Logic.mmsDirection(Logic.MmsRow(5, Logic.MMS_DRAFTS, 128, now)))
     }
 
     @Test
@@ -113,22 +113,36 @@ class LogicTest {
     }
 
     @Test
-    fun mmsCheckpointWaitsForAPictureTextStillDownloading() {
+    fun mmsDraftsAndDownloadsAreRevisitedNotSkippedAndDoNotHoldBackLaterTexts() {
         val rows = listOf(
             Logic.MmsRow(11, Logic.MMS_INBOX, 132, now),
-            Logic.MmsRow(12, Logic.MMS_INBOX, Logic.MMS_NOTIFICATION_IND, now - 1000),
-            Logic.MmsRow(13, Logic.MMS_INBOX, 132, now),
+            Logic.MmsRow(12, Logic.MMS_DRAFTS, 128, now),
+            Logic.MmsRow(13, Logic.MMS_INBOX, Logic.MMS_NOTIFICATION_IND, now),
+            Logic.MmsRow(14, Logic.MMS_INBOX, 132, now),
         )
-        assertEquals(11, Logic.nextMmsCheckpoint(rows, 10, now))
+        val plan = Logic.planMms(rows, emptyMap(), 10, now)
+        assertEquals(listOf(11L, 14L), plan.upload.map { it.id })
+        assertEquals(mapOf(12L to now, 13L to now), plan.revisit)
+        assertEquals(14, plan.checkpoint)
     }
 
     @Test
-    fun mmsCheckpointGivesUpOnOneThatNeverDownloads() {
-        val rows = listOf(
-            Logic.MmsRow(12, Logic.MMS_INBOX, Logic.MMS_NOTIFICATION_IND, now - Logic.MMS_PENDING_GRACE_MS - 1),
-            Logic.MmsRow(13, Logic.MMS_INBOX, 132, now),
-        )
-        assertEquals(13, Logic.nextMmsCheckpoint(rows, 10, now))
+    fun mmsDraftThatIsSentLaterUnderTheSameIdIsUploaded() {
+        val later = now + 60_000
+        val plan = Logic.planMms(listOf(Logic.MmsRow(12, Logic.MMS_SENT, 128, later)), mapOf(12L to now), 14, later)
+        assertEquals(listOf(12L), plan.upload.map { it.id })
+        assertTrue(plan.revisit.isEmpty())
+        assertEquals(14, plan.checkpoint) // never moves back
+    }
+
+    @Test
+    fun mmsRevisitGivesUpAfterADayAndDropsDeletedDrafts() {
+        val late = now + Logic.MMS_REVISIT_MS + 1
+        val stale = Logic.planMms(listOf(Logic.MmsRow(12, Logic.MMS_DRAFTS, 128, now)), mapOf(12L to now), 14, late)
+        assertTrue(stale.revisit.isEmpty())
+        val deleted = Logic.planMms(emptyList(), mapOf(12L to now), 14, now + 1000)
+        assertTrue(deleted.revisit.isEmpty())
+        assertEquals(14, deleted.checkpoint)
     }
 
     @Test
