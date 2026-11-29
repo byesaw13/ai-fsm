@@ -32,6 +32,7 @@ Full engineering doctrine: `docs/working/execution-doctrine.md`.
 | **1** | Operations Engine Completion | **Active** | Business Day, activity, vehicle, day close, current ops state per `docs/canonical/OPERATIONS.md`. Location capture, day map, and hybrid tracking are Phase 1 **infrastructure**. |
 | **2** | Property-Centered Surfaces | Next | Property history findable from every workflow page; visit evidence promoted to permanent record |
 | **3** | Estimate & Billing Closure | Planned | Assessment summary complete; estimate→job handoff explicit; invoice/payment connected to completed work |
+| **5** | DovetailsOS connection | **Active** | Dovetails FSM becomes the record and screens for DovetailsOS: an authenticated MCP endpoint (`/api/mcp`) for reads, pricing, an events feed, and approved writes through `/api/v1`. TASK-261. Runs in parallel with Phases 1 to 3. |
 | **4** | Production Intelligence | Deferred | Only after Phases 0–3 stable. See `docs/canonical/PRODUCTION_INTELLIGENCE.md` |
 
 ### Phase 0 — Field Ops Reliability (complete)
@@ -113,6 +114,16 @@ Location capture, visit candidates, day map, hybrid tracking are **shipped infra
 - **Phase 3 slice — TASK-221 materials checklists (proposed 2026-10-29).** Per-code questions (which type, which kind, which accessories) whose answers select parts for the job buy list, so a missed or wrong part doesn't cause a second store trip. AI pre-fills only stated answers and drafts checklists for rare codes from the owner's own catalog, receipts and notes; drafts are used only after owner approval. The TASK-218 Craftsman reference stays out of AI: the owner reads it while writing checklists. Design: `docs/designs/job-materials-checklists.md`. Needs three tables and one column, so it requires an owner-approved table-freeze exception before build. Not the Phase 4 Material Assemblies platform: no catalog-wide assemblies and no pricing from checklists.
 - **Phase 3 slice — customer quote presentation and letterhead (owner 2026-10-31).** Customer quote views show labor as one amount per area with no hours or hourly rate, and priced options in a distinct "Optional add-ons" block that the owner edits on the prepared scope (TASK-224); the customer can tick add-ons when approving (TASK-225, needs a migration decision); invoices and PDFs use the new house-and-dove letterhead without the owner's home address (TASK-226); itemized paint pools rooms that share a color into real containers (TASK-227); wall-paint hours scale with wall height once the owner approves the factors (TASK-228). No new tables except TASK-225's one column, which needs the owner's table-freeze decision.
 
+### Phase 5 — DovetailsOS connection (active)
+
+Owner direction 2026-11-29. DovetailsOS is the decision brain; Dovetails FSM is the record and the screens and stays permanent (`docs/canonical/PRODUCT_VISION.md`). Phase 5 builds the one safe front desk between them. Design: `docs/specs/2026-11-29-connect-ai-fsm-design.md` in the DovetailsOS repo. Task: TASK-261.
+
+- `/api/mcp` (streamable HTTP) through the existing Cloudflare Tunnel, signed in by OAuth (Claude and ChatGPT connectors) or a service token (DovetailsOS), always acting as the owner. See `docs/canonical/ARCHITECTURE.md`.
+- Read tools on live data, a `price_estimate` tool backed by the pricing engine, and an `events_since` feed.
+- Write tools (draft estimate, estimate lines, owner adjustment with reason, book a visit, pricing setting, price-book item, note) that call `/api/v1` handlers, so the audit log applies. DovetailsOS calls them only for actions the owner approved.
+- No tool sends anything to a customer. No tool writes SQL to business tables.
+- Not in Phase 5: moving Dovetails FSM's own AI decision features to DovetailsOS (a later phase), push notifications to DovetailsOS, employees or multiple users, public DovetailsOS page.
+
 ### Phase 4 — Production Intelligence (deferred)
 
 - Work Item Library (TASK-047) and Confidence Engine (TASK-048) remain proposed
@@ -129,6 +140,7 @@ Phase 0 → EPIC-006 (role workspaces), TASK-059, day-close field work
 Phase 1 → EPIC-001 (operations engine), EPIC-007 (field execution infrastructure)
 Phase 1 exception → TASK-115 (promise capture; EPIC-005 delivery surface)
 Phase 1 exception → TASK-260 (Dovetails Phone; EPIC-005 delivery surface)
+Phase 5 → TASK-261 (DovetailsOS connection; EPIC-005 delivery surface)
 Phase 2 → EPIC-003 (property intelligence)
 Phase 3 → EPIC-002 (estimating), EPIC-004 (billing)
 Phase 4 → EPIC-008 (production intelligence stub)
@@ -141,7 +153,7 @@ EPIC-005 (platform/delivery) → cross-cutting; every task still cites a phase
 - Subscription/membership **expansion** (maintain existing; do not grow subsystem)
 - Concierge/realtor routing layers beyond TASK-158's narrow payer record
 - New dashboard families
-- AI-first product repositioning (AI assists estimates; does not define product)
+- AI-first product repositioning (AI assists estimates; does not define product). Phase 5 makes DovetailsOS the decision brain and this product its record; it does not make this product AI-first.
 - Greenfield rebuild / migration squash
 - PR Gatekeeper MCP (TASK-036) until merged and proven in daily use
 

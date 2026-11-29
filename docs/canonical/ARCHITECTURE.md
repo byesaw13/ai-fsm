@@ -11,6 +11,7 @@ Dovetails FSM is a pnpm monorepo with a Next.js web app, shared domain package, 
 | Web app | `apps/web` | Owner/admin/tech UI and API routes. |
 | Worker | `services/worker` | Background notification, queue, and automation processing. |
 | Phone app | `apps/android` | Sideloaded Kotlin app on the business Android phone. Sends queued service texts, uploads customer texts and call records to `/api/internal/phone/*`. Not a pnpm workspace; built with Gradle. |
+| DovetailsOS endpoint | `apps/web/app/api/mcp`, `apps/web/lib/mcp` | MCP (streamable HTTP) front desk for DovetailsOS and the owner's Claude and ChatGPT apps (Phase 5, TASK-261). Read tools on live data, a pricing tool backed by the pricing engine, an events feed, and write tools that call `/api/v1/*`. |
 | Domain package | `packages/domain` | Shared schemas, constants, status labels, and Dovetails-specific domain helpers. |
 | Database migrations | `db/migrations` | SQL schema, policies, and additive migrations. |
 | Infrastructure | `infra` | Local, production, and garonhome Docker Compose profiles. |
@@ -20,6 +21,18 @@ Dovetails FSM is a pnpm monorepo with a Next.js web app, shared domain package, 
 PostgreSQL is the source of persistence. The application uses raw SQL and row-level security rather than an ORM. Tables are account-scoped for tenant isolation even though the current Dovetails deployment is single-business.
 
 The canonical product model is defined in `docs/canonical/DOMAIN_MODEL.md`. Technical status contracts may live in working documentation, but product direction comes from canonical docs.
+
+## DovetailsOS Endpoint
+
+`/api/mcp` is a route inside the web app, reached through the existing Cloudflare Tunnel. It is the only way DovetailsOS and AI apps touch Dovetails FSM data; no outside system reads or writes its database directly.
+
+- **Sign-in:** no unauthenticated tool. The endpoint accepts only an OAuth access token issued by Dovetails FSM (for Claude and ChatGPT connectors; the owner can revoke each connected app) or `Authorization: Bearer $DOVETAILS_OS_SERVICE_TOKEN` (DovetailsOS). The cookie-login redirect does not apply to `/api/mcp`, `/.well-known/*`, or `/api/oauth/*`; each handler authenticates itself.
+- **Identity:** every caller acts as the owner user, resolved from `DOVETAILS_MCP_USER_EMAIL`. A `tech` role is rejected.
+- **Reads** run inside the database session for that user, so row-level security applies.
+- **Writes** go through `/api/v1/*` handlers, never SQL on business tables, so validation, pricing, and `appendAuditLog` apply. Each audit row carries `trace_id = "mcp:<client>:<uuid>"`.
+- **No tool sends to a customer** (text, email, estimate, or portal link).
+- **Marking:** write tools carry `destructiveHint: true` so connector apps ask before calling; read tools carry `readOnlyHint: true`.
+- **Money** comes only from the pricing engine. Owner adjustments carry a reason and the owner as source.
 
 ## Deployment
 

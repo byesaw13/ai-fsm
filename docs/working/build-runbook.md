@@ -204,6 +204,13 @@ docs-only commit after the event. Planned tests are not passing tests.
 | J1 | TASK-256 | 2026-11-25 (#785, CI green) | 2026-11-25 (#785, 757c2e03) | 2026-11-25 (~03:18 UTC, migration 221; by session e3) | 2026-11-25 (health ok, /login 200, internal email route 401 unauth, one automation per type, owner check email sent) |
 | J2 | TASK-257 | 2026-11-25 (#787, CI green) | 2026-11-25 (#787, a45a7293) | 2026-11-25 (~03:50 UTC, no migration) | 2026-11-25 (health ok, /login 200, Square link 401 unauth, live portal invoice 200) |
 | J3 | TASK-258 | 2026-11-25 (#788, CI green) | 2026-11-25 (#788, 70df1516) | 2026-11-25 (~04:25 UTC, migration 222) | 2026-11-25 (health ok, /login 200, removed pages 404, scan row gone, no web errors) |
+| K0 | Backlog TASK-261 and Track K | | | n/a | n/a |
+| K1 | TASK-261 (service token) | | | | |
+| K2 | TASK-261 (`/api/mcp` reads) | | | | |
+| K3 | TASK-261 (OAuth) | | | | |
+| K4 | TASK-261 (new read tools) | | | | |
+| K5 | TASK-261 (pricing, events, writes) | | | | |
+| K6 | TASK-261 (deploy and connect) | | | | |
 | D5 | TASK-228 | 2026-10-31 (#741, CI green) | 2026-10-31 (#741, 047cfdb9) | 2026-10-31 (~16:42 UTC) | 2026-10-31 (health ok, /login 200) |
 
 ## Operating rules
@@ -453,6 +460,30 @@ the remaining B, C and F steps. One step at a time, in this order:
 - **I8** TASK-255 Shared helper cleanup.
 - **I9** TASK-253 Estimate starts (owner gate after the usage table).
 - **I10** TASK-254 Print shows the PDF (owner gate first).
+
+### Track K: DovetailsOS connection (Phase 5, TASK-261)
+
+Owner direction 2026-11-29: ai-fsm is the record and screens, DovetailsOS the
+decision brain. Plan: `docs/plans/2026-11-29-connect-ai-fsm-plan.md` in the
+dovetails-os repo; Track K is its ai-fsm tasks 2 to 6 and 9. Work on branch
+`feat/dovetails-os-mcp`; one PR. Runs beside the other tracks (docs and an
+additive endpoint). One step at a time:
+
+- **K0** Docs: role, Phase 5, TASK-261, map, this track (docs only).
+- **K1** Service-token auth (`lib/auth/service-token.ts`, `requireAuth`).
+- **K2** `/api/mcp` with the 8 restored read tools (needs K1).
+- **K3** OAuth for Claude and ChatGPT connectors (migration; needs K2).
+- **K4** New read tools: property history, visits, price books, pricing
+  settings, communications (needs K2).
+- **K5** `price_estimate`, `events_since`, and the write tools through
+  `/api/v1` (needs K2; open the PR, run `/review`).
+- **K6** Deploy and connect. Owner gates: setting
+  `DOVETAILS_OS_SERVICE_TOKEN` and `DOVETAILS_MCP_USER_EMAIL` in garonhome's
+  `.env`, deploying, and the tunnel hostname. Record the steps here.
+
+Rules for every step: no tool writes SQL to business tables, no tool sends
+anything to a customer, write tools are `destructiveHint: true` and carry
+`trace_id` `mcp:<client>:<uuid>`.
 
 ### Track J: second audit fixes (G10)
 

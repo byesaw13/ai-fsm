@@ -114,5 +114,6 @@
   { "id": "TASK-253", "title": "Keep only the estimate starts you use", "branch": "quote", "status": "backlog", "phase": "Phase 3", "fit": "Fewer ways to start an estimate, chosen from how you actually start them." },
   { "id": "TASK-254", "title": "Print matches the customer's PDF", "branch": "bill", "status": "backlog", "phase": "Phase 3", "fit": "What you print is exactly what the customer was sent." },
   { "id": "TASK-255", "title": "Shared helpers, not copies", "branch": "floor", "status": "progress", "phase": "Cross-cutting", "fit": "Under the floor: one money format and one phone format everywhere." },
-  { "id": "TASK-259", "title": "AI features on the current Claude models", "branch": "floor", "status": "progress", "phase": "Cross-cutting", "fit": "Under the floor: estimating, receipts and texts run on newer, cheaper models. Nothing on screen changes." }
+  { "id": "TASK-259", "title": "AI features on the current Claude models", "branch": "floor", "status": "progress", "phase": "Cross-cutting", "fit": "Under the floor: estimating, receipts and texts run on newer, cheaper models. Nothing on screen changes." },
+  { "id": "TASK-261", "title": "Connect DovetailsOS to your records", "branch": "floor", "status": "progress", "phase": "Phase 5", "fit": "Under the floor: your business assistant and your Claude and ChatGPT apps can read and, with your OK, update the same records, and nothing is ever sent to a customer." }
 ]
