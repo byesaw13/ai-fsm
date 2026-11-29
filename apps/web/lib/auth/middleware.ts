@@ -3,6 +3,7 @@ import { getSession } from "./session";
 import { hasRole } from "./permissions";
 import type { Role } from "@ai-fsm/domain";
 import { getTraceId } from "../tracing";
+import { resolveServiceSession } from "./service-token";
 
 export interface AuthSession {
   userId: string;
@@ -25,7 +26,10 @@ export async function requireAuth(
   | { success: false; response: NextResponse }
 > {
   const traceId = getTraceId(request);
-  const session = await getSession();
+  const cookieSession = await getSession();
+  // Service-token sessions carry their own mcp:<client>:<uuid> traceId.
+  const session: (Omit<AuthSession, "traceId"> & { traceId?: string }) | null =
+    cookieSession ?? (await resolveServiceSession(request, traceId));
 
   if (!session) {
     const response = NextResponse.json(
@@ -41,7 +45,7 @@ export async function requireAuth(
     return { success: false, response };
   }
 
-  return { success: true, session: { ...session, traceId } };
+  return { success: true, session: { ...session, traceId: session.traceId ?? traceId } };
 }
 
 /**
