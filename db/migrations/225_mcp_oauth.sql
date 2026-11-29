@@ -1,7 +1,7 @@
 -- Migration 225: OAuth 2.1 sign-in for MCP connector apps (TASK-261).
 -- Claude and ChatGPT register themselves (RFC 7591), the owner approves them on
 -- a consent page, and they call /api/mcp with short-lived access tokens.
---   mcp_oauth_clients  registered apps. account_id is NULL until an owner/admin
+--   mcp_oauth_clients  registered apps. account_id is NULL until the owner
 --                      approves the app; the first approval claims it.
 --   mcp_oauth_codes    one-time authorization codes (PKCE S256, <= 10 min).
 --   mcp_oauth_tokens   access (1h) and refresh (30d, rotating) tokens.
@@ -102,8 +102,9 @@ END $$;
 
 -- ---------------------------------------------------------------------------
 -- Registration (unauthenticated, RFC 7591). Unapproved registrations expire
--- after a day, and at most 50 may wait at once, so the open endpoint cannot
--- fill the table.
+-- after 30 minutes, and at most 50 may wait at once: when full, the oldest
+-- waiting one is evicted, so a flood can never lock out a real registration.
+-- An advisory lock serialises the purge/count/evict/insert.
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION mcp_oauth_register_client(
   p_name text, p_slug text, p_redirect_uris text[], p_auth_method text, p_secret_hash text
@@ -114,11 +115,17 @@ AS $$
 DECLARE
   v_id uuid;
 BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('mcp_oauth_register_client'));
   DELETE FROM public.mcp_oauth_clients
-  WHERE account_id IS NULL AND created_at < now() - interval '1 day';
-  IF (SELECT count(*) FROM public.mcp_oauth_clients WHERE account_id IS NULL) >= 50 THEN
-    RAISE EXCEPTION 'mcp_oauth_registration_limit' USING ERRCODE = 'P0001';
-  END IF;
+  WHERE account_id IS NULL AND created_at < now() - interval '30 minutes';
+  -- Keep the newest 49 waiting registrations, so this one makes at most 50.
+  DELETE FROM public.mcp_oauth_clients
+  WHERE id IN (
+    SELECT c.id FROM public.mcp_oauth_clients c
+    WHERE c.account_id IS NULL
+    ORDER BY c.created_at DESC, c.id DESC
+    OFFSET 49
+  );
   INSERT INTO public.mcp_oauth_clients
     (name, slug, redirect_uris, token_endpoint_auth_method, client_secret_hash)
   VALUES (p_name, p_slug, p_redirect_uris, p_auth_method, p_secret_hash)
@@ -147,9 +154,11 @@ REVOKE ALL ON FUNCTION mcp_oauth_client(uuid) FROM PUBLIC;
 
 -- ---------------------------------------------------------------------------
 -- Consent approval. Runs inside the approving user's session (withDbSession):
--- the account and user come from app.current_*, and the user must still be an
--- owner/admin in the users table. Claims an unclaimed app for the account.
--- Returns false when the app is revoked or belongs to another account.
+-- the account and user come from app.current_*, and the user must still be
+-- the owner in the users table. Claims an unclaimed app for the account.
+-- Returns false when the app is revoked or belongs to another account, or
+-- when a non-loopback redirect URI is not one the app registered (loopback
+-- URIs may change port, OAuth 2.1 8.4.2, and are matched by the app).
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION mcp_oauth_issue_code(
   p_client_id uuid, p_code_hash text, p_redirect_uri text, p_code_challenge text,
@@ -168,13 +177,17 @@ BEGIN
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM public.users u
-    WHERE u.id = v_user AND u.account_id = v_account AND u.role IN ('owner', 'admin')
+    WHERE u.id = v_user AND u.account_id = v_account AND u.role = 'owner'
   ) THEN
     RETURN false;
   END IF;
   SELECT * INTO v_client FROM public.mcp_oauth_clients c WHERE c.id = p_client_id FOR UPDATE;
   IF NOT FOUND OR v_client.revoked_at IS NOT NULL
      OR (v_client.account_id IS NOT NULL AND v_client.account_id <> v_account) THEN
+    RETURN false;
+  END IF;
+  IF NOT (p_redirect_uri = ANY (v_client.redirect_uris))
+     AND p_redirect_uri !~ '^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?([/?]|$)' THEN
     RETURN false;
   END IF;
   UPDATE public.mcp_oauth_clients
@@ -207,6 +220,9 @@ AS $$
 DECLARE
   v_code public.mcp_oauth_codes;
 BEGIN
+  IF p_access_ttl_seconds NOT BETWEEN 1 AND 3600 OR p_refresh_ttl_seconds NOT BETWEEN 1 AND 2592000 THEN
+    RETURN NULL;
+  END IF;
   SELECT * INTO v_code FROM public.mcp_oauth_codes WHERE code_hash = p_code_hash FOR UPDATE;
   IF NOT FOUND THEN
     RETURN NULL;
@@ -229,7 +245,7 @@ BEGIN
     WHERE c.id = v_code.client_id AND c.account_id = v_code.account_id AND c.revoked_at IS NULL
   ) OR NOT EXISTS (
     SELECT 1 FROM public.users u
-    WHERE u.id = v_code.user_id AND u.account_id = v_code.account_id AND u.role IN ('owner', 'admin')
+    WHERE u.id = v_code.user_id AND u.account_id = v_code.account_id AND u.role = 'owner'
   ) THEN
     RETURN NULL;
   END IF;
@@ -262,6 +278,9 @@ AS $$
 DECLARE
   v_tok public.mcp_oauth_tokens;
 BEGIN
+  IF p_access_ttl_seconds NOT BETWEEN 1 AND 3600 OR p_refresh_ttl_seconds NOT BETWEEN 1 AND 2592000 THEN
+    RETURN NULL;
+  END IF;
   SELECT * INTO v_tok FROM public.mcp_oauth_tokens
   WHERE token_hash = p_refresh_hash AND kind = 'refresh' FOR UPDATE;
   IF NOT FOUND OR v_tok.client_id <> p_client_id OR v_tok.revoked_at IS NOT NULL THEN
@@ -280,7 +299,7 @@ BEGIN
     WHERE c.id = v_tok.client_id AND c.account_id = v_tok.account_id AND c.revoked_at IS NULL
   ) OR NOT EXISTS (
     SELECT 1 FROM public.users u
-    WHERE u.id = v_tok.user_id AND u.account_id = v_tok.account_id AND u.role IN ('owner', 'admin')
+    WHERE u.id = v_tok.user_id AND u.account_id = v_tok.account_id AND u.role = 'owner'
   ) THEN
     RETURN NULL;
   END IF;
@@ -300,7 +319,7 @@ REVOKE ALL ON FUNCTION mcp_oauth_refresh(text, uuid, text, int, text, int) FROM 
 
 -- ---------------------------------------------------------------------------
 -- /api/mcp: resolve an access token to its user. Fails for expired or revoked
--- tokens, revoked apps, and users who are no longer owner/admin. Records the
+-- tokens, revoked apps, and users who are no longer the owner. Records the
 -- app's last use (at most once a minute).
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION mcp_oauth_verify_access(p_access_hash text)
@@ -315,7 +334,7 @@ BEGIN
   INTO v_client, user_id, account_id, role, client_slug
   FROM public.mcp_oauth_tokens t
   JOIN public.mcp_oauth_clients c ON c.id = t.client_id AND c.account_id = t.account_id
-  JOIN public.users u ON u.id = t.user_id AND u.account_id = t.account_id
+  JOIN public.users u ON u.id = t.user_id AND u.account_id = t.account_id AND u.role = 'owner'
   WHERE t.token_hash = p_access_hash
     AND t.kind = 'access'
     AND t.revoked_at IS NULL

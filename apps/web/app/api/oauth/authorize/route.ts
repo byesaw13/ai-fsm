@@ -21,13 +21,15 @@ export const dynamic = "force-dynamic";
 
 /**
  * OAuth 2.1 authorization endpoint for MCP connector apps (TASK-261).
- * GET shows the consent page to the signed-in owner/admin (cookie session;
+ * GET shows the consent page to the signed-in owner (cookie session;
  * otherwise off to /login and back). POST is the consent form: CSRF-checked,
  * then a one-time code goes back to the app's registered redirect URI.
  */
 
 const notConfigured = () => errorPage(503, "Connecting apps is not set up on this server yet.");
-const canApprove = (s: SessionPayload) => s.role === "owner" || s.role === "admin";
+/** Only the owner approves apps; OAuth tokens act as the approving owner. */
+const canApprove = (s: SessionPayload) => s.role === "owner";
+const NOT_OWNER = "Only the owner can connect apps to Dovetails.";
 
 function redirect(location: string, status = 302): Response {
   return new Response(null, { status, headers: { Location: location, "Cache-Control": "no-store" } });
@@ -62,7 +64,7 @@ export async function GET(req: Request): Promise<Response> {
 
   const session = await getSessionFromRequest(req);
   if (!session) return loginRedirect(base, req);
-  if (!canApprove(session)) return errorPage(403, "Only the owner or an admin can connect apps.");
+  if (!canApprove(session)) return errorPage(403, NOT_OWNER);
   if (request.client.account_id && request.client.account_id !== session.accountId) {
     return errorPage(403, "This app is connected to a different Dovetails account.");
   }
@@ -87,8 +89,14 @@ export async function POST(req: Request): Promise<Response> {
   if (!base) return notConfigured();
 
   // Belt and braces with the CSRF token: a browser POST must be same-origin.
+  // `Origin: null` (privacy settings, some extensions) proves nothing, so it
+  // is accepted only with Sec-Fetch-Site: same-origin; the CSRF token is
+  // still required either way.
   const origin = req.headers.get("origin");
-  if ((origin && origin !== new URL(base).origin) || req.headers.get("sec-fetch-site") === "cross-site") {
+  const fetchSite = req.headers.get("sec-fetch-site");
+  const foreignOrigin = origin !== null && origin !== "null" && origin !== new URL(base).origin;
+  const nullOrigin = origin === "null" && fetchSite !== "same-origin";
+  if (foreignOrigin || nullOrigin || (fetchSite !== null && fetchSite !== "same-origin")) {
     return errorPage(403, "This request did not come from the Dovetails consent page.");
   }
 
@@ -97,7 +105,7 @@ export async function POST(req: Request): Promise<Response> {
 
   const session = await getSessionFromRequest(req);
   if (!session) return errorPage(401, "Your sign-in expired. Start connecting the app again.");
-  if (!canApprove(session)) return errorPage(403, "Only the owner or an admin can connect apps.");
+  if (!canApprove(session)) return errorPage(403, NOT_OWNER);
 
   const parsed = await parseAuthorizeRequest(form, base);
   if (parsed.kind === "fatal") return errorPage(parsed.status, parsed.message);

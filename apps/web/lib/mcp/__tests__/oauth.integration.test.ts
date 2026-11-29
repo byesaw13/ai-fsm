@@ -237,7 +237,9 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
   const ownerA = randomUUID();
   const techA = randomUUID();
   const ownerB = randomUUID();
+  const adminA = randomUUID();
   let ownerCookie = "";
+  let adminCookie = "";
   let techCookie = "";
   let ownerBCookie = "";
 
@@ -249,6 +251,7 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
       [ownerA, accountA, "owner"],
       [techA, accountA, "tech"],
       [ownerB, accountB, "owner"],
+      [adminA, accountA, "admin"],
     ]) {
       await admin.query(
         `INSERT INTO users (id, account_id, email, full_name, password_hash, role)
@@ -256,12 +259,34 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
         [id, acct, `oauth-${id}@test.invalid`, role],
       );
     }
-    const cookie = async (userId: string, accountId: string, role: "owner" | "tech") =>
+    const cookie = async (userId: string, accountId: string, role: "owner" | "admin" | "tech") =>
       `fsm_session=${await createSession({ userId, accountId, role })}`;
     ownerCookie = await cookie(ownerA, accountA, "owner");
     techCookie = await cookie(techA, accountA, "tech");
     ownerBCookie = await cookie(ownerB, accountB, "owner");
+    adminCookie = await cookie(adminA, accountA, "admin");
   });
+
+  /** Call mcp_oauth_issue_code directly as ai_fsm_web inside a user's session context. */
+  async function issueCodeAs(userId: string, role: string, clientId: string, redirectUri = CALLBACK): Promise<boolean> {
+    const db = await runtime.connect();
+    try {
+      await db.query("BEGIN");
+      await db.query(
+        `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true),
+                set_config('app.current_role', $3, true)`,
+        [userId, accountA, role],
+      );
+      const { rows } = await db.query(
+        "SELECT mcp_oauth_issue_code($1, $2, $3, $4, $5, 'mcp', 60) AS ok",
+        [clientId, createHash("sha256").update(randomUUID()).digest("hex"), redirectUri, pkce().challenge, MCP_URL],
+      );
+      await db.query("ROLLBACK");
+      return rows[0].ok;
+    } finally {
+      db.release();
+    }
+  }
 
   beforeEach(() => _resetStore());
 
@@ -462,18 +487,20 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
       expect(res.headers.get("www-authenticate")).toContain("resource_metadata=");
     });
 
-    it("a user demoted to tech loses access on the next call", async () => {
+    it("a token stops working once its approver is demoted from owner, and cannot refresh", async () => {
       const demoted = randomUUID();
       await admin.query(
         `INSERT INTO users (id, account_id, email, full_name, password_hash, role)
-         VALUES ($1, $2, $3, 'Soon tech', 'x', 'admin')`,
+         VALUES ($1, $2, $3, 'Soon admin', 'x', 'owner')`,
         [demoted, accountA, `oauth-${demoted}@test.invalid`],
       );
-      const cookie = `fsm_session=${await createSession({ userId: demoted, accountId: accountA, role: "admin" })}`;
-      const { access } = await issueTokens(cookie);
+      const cookie = `fsm_session=${await createSession({ userId: demoted, accountId: accountA, role: "owner" })}`;
+      const { clientId, access, refresh } = await issueTokens(cookie);
       expect((await mcpPost(listTools(access))).status).toBe(200);
-      await admin.query("UPDATE users SET role = 'tech' WHERE id = $1", [demoted]);
+      await admin.query("UPDATE users SET role = 'admin' WHERE id = $1", [demoted]);
       expect((await mcpPost(listTools(access))).status).toBe(401);
+      const refreshed = await exchange({ grant_type: "refresh_token", refresh_token: refresh, client_id: clientId });
+      expect(await refreshed.json()).toMatchObject({ error: "invalid_grant" });
     });
 
     it("the app can revoke its own token (RFC 7009)", async () => {
@@ -553,6 +580,33 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
       expect(res.status).toBe(403);
     });
 
+    it("an admin cannot approve: 403 on the page and on the POST, and the DB refuses too", async () => {
+      const clientId = await registerPublic();
+      const url = authorizeUrl(clientId, pkce().challenge);
+      expect((await authorizeGet(new Request(url, { headers: { cookie: adminCookie } }))).status).toBe(403);
+      const page = await authorizeGet(new Request(url, { headers: { cookie: ownerCookie } }));
+      const fields = consentFields(await page.text());
+      const post = await authorizePost(
+        new Request(`${BASE}/api/oauth/authorize`, form({ ...fields, decision: "approve" }, { cookie: adminCookie, origin: BASE })),
+      );
+      expect(post.status).toBe(403);
+      const db = await issueCodeAs(adminA, "admin", clientId);
+      expect(db).toBe(false);
+    });
+
+    it("an unapproved app with a bad request gets the error page, never a redirect (no open redirector)", async () => {
+      const evil = await registerPublic("Evil", "https://evil.example/x");
+      const url = new URL(`${BASE}/api/oauth/authorize`);
+      url.searchParams.set("client_id", evil);
+      url.searchParams.set("redirect_uri", "https://evil.example/x");
+      url.searchParams.set("response_type", "token");
+      for (const cookie of [undefined, ownerCookie]) {
+        const res = await authorizeGet(new Request(url, cookie ? { headers: { cookie } } : {}));
+        expect(res.status).toBe(400);
+        expect(res.headers.get("location")).toBeNull();
+      }
+    });
+
     it("an owner of another account cannot approve an app claimed by account A", async () => {
       const { clientId } = await issueTokens(ownerCookie);
       const res = await authorizeGet(
@@ -572,8 +626,8 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
       expect(res.headers.get("location")).toBeNull();
     });
 
-    it("requires PKCE S256: plain or missing → invalid_request back to the app", async () => {
-      const clientId = await registerPublic();
+    it("requires PKCE S256: plain or missing → invalid_request back to an approved app", async () => {
+      const { clientId } = await issueTokens(ownerCookie);
       const { challenge } = pkce();
       for (const extra of [{ code_challenge_method: "plain" }, { code_challenge: "" }, { code_challenge_method: "" }]) {
         const res = await authorizeGet(new Request(authorizeUrl(clientId, challenge, extra), { headers: { cookie: ownerCookie } }));
@@ -586,7 +640,7 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
     });
 
     it("a foreign resource → invalid_target", async () => {
-      const clientId = await registerPublic();
+      const { clientId } = await issueTokens(ownerCookie);
       const res = await authorizeGet(
         new Request(authorizeUrl(clientId, pkce().challenge, { resource: "https://other.example/mcp" }), {
           headers: { cookie: ownerCookie },
@@ -605,20 +659,42 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
       expect((await post({ ...fields, csrf_token: "" }, { cookie: ownerCookie, origin: BASE })).status).toBe(403);
       expect((await post(fields, { cookie: ownerCookie, origin: "https://evil.example" })).status).toBe(403);
       expect((await post(fields, { cookie: ownerCookie, "sec-fetch-site": "cross-site" })).status).toBe(403);
-      // Another owner/admin replaying this user's token: bound to the user.
-      const adminId = randomUUID();
+      expect((await post(fields, { cookie: ownerCookie, "sec-fetch-site": "same-site" })).status).toBe(403);
+      // Origin: null is accepted only with Sec-Fetch-Site: same-origin.
+      expect((await post(fields, { cookie: ownerCookie, origin: "null" })).status).toBe(403);
+      expect((await post(fields, { cookie: ownerCookie, origin: "null", "sec-fetch-site": "cross-site" })).status).toBe(403);
+      expect(
+        (await post({ ...fields, csrf_token: "" }, { cookie: ownerCookie, origin: "null", "sec-fetch-site": "same-origin" })).status,
+      ).toBe(403);
+      // Another owner of the same account replaying this owner's token: bound to the user.
+      const owner2 = randomUUID();
       await admin.query(
-        `INSERT INTO users (id, account_id, email, full_name, password_hash, role) VALUES ($1, $2, $3, 'A2', 'x', 'admin')`,
-        [adminId, accountA, `oauth-${adminId}@test.invalid`],
+        `INSERT INTO users (id, account_id, email, full_name, password_hash, role) VALUES ($1, $2, $3, 'O2', 'x', 'owner')`,
+        [owner2, accountA, `oauth-${owner2}@test.invalid`],
       );
-      const adminCookie = `fsm_session=${await createSession({ userId: adminId, accountId: accountA, role: "admin" })}`;
-      expect((await post(fields, { cookie: adminCookie, origin: BASE })).status).toBe(403);
+      const owner2Cookie = `fsm_session=${await createSession({ userId: owner2, accountId: accountA, role: "owner" })}`;
+      expect((await post(fields, { cookie: owner2Cookie, origin: BASE })).status).toBe(403);
       // Tampered request: different challenge under the same token.
       expect((await post({ ...fields, code_challenge: pkce().challenge }, { cookie: ownerCookie, origin: BASE })).status).toBe(403);
       // No session at all.
       expect((await post(fields, { origin: BASE })).status).toBe(401);
       // The genuine submission still works.
-      expect((await post(fields, { cookie: ownerCookie, origin: BASE })).status).toBe(303);
+      expect((await post(fields, { cookie: ownerCookie, origin: BASE, "sec-fetch-site": "same-origin" })).status).toBe(303);
+    });
+
+    it("a browser that sends Origin: null with Sec-Fetch-Site: same-origin can still approve", async () => {
+      const clientId = await registerPublic();
+      const page = await authorizeGet(new Request(authorizeUrl(clientId, pkce().challenge), { headers: { cookie: ownerCookie } }));
+      expect(page.headers.get("referrer-policy")).toBe("same-origin");
+      const fields = consentFields(await page.text());
+      const res = await authorizePost(
+        new Request(
+          `${BASE}/api/oauth/authorize`,
+          form({ ...fields, decision: "approve" }, { cookie: ownerCookie, origin: "null", "sec-fetch-site": "same-origin" }),
+        ),
+      );
+      expect(res.status).toBe(303);
+      expect(new URL(res.headers.get("location")!).searchParams.get("code")).toMatch(/^[A-Za-z0-9_-]{43}$/);
     });
 
     it("Cancel → access_denied back to the app", async () => {
@@ -667,13 +743,17 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
       expect(wrongPath.status).toBe(400);
     });
 
-    it("is rate limited per IP", async () => {
+    it("is rate limited per CF-Connecting-IP; a spoofed X-Forwarded-For does not reset it", async () => {
       const statuses: number[] = [];
       for (let i = 0; i < 11; i++) {
         const res = await register(
           new Request(`${BASE}/api/oauth/register`, {
             method: "POST",
-            headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.9" },
+            headers: {
+              "content-type": "application/json",
+              "cf-connecting-ip": "203.0.113.9",
+              "x-forwarded-for": `198.51.100.${i}, 203.0.113.9`,
+            },
             body: JSON.stringify({ redirect_uris: [CALLBACK], token_endpoint_auth_method: "none" }),
           }),
         );
@@ -681,6 +761,31 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
       }
       expect(statuses.slice(0, 10).every((s) => s === 201)).toBe(true);
       expect(statuses[10]).toBe(429);
+    });
+
+    it("a full pending queue evicts the oldest instead of refusing; approved apps are kept", async () => {
+      const { clientId: approved } = await issueTokens(ownerCookie);
+      const first = await registerPublic("Flood 0");
+      for (let i = 1; i < 55; i++) {
+        _resetStore();
+        await registerPublic(`Flood ${i}`);
+      }
+      const pending = await admin.query("SELECT count(*)::int AS n FROM mcp_oauth_clients WHERE account_id IS NULL");
+      expect(pending.rows[0].n).toBe(50);
+      const gone = await admin.query("SELECT 1 FROM mcp_oauth_clients WHERE id = $1", [first]);
+      expect(gone.rows).toHaveLength(0);
+      const kept = await admin.query("SELECT 1 FROM mcp_oauth_clients WHERE id = $1", [approved]);
+      expect(kept.rows).toHaveLength(1);
+      _resetStore();
+      expect(await registerPublic("Real Claude")).toMatch(/^[0-9a-f-]{36}$/);
+    });
+
+    it("expires unapproved registrations after 30 minutes", async () => {
+      const stale = await registerPublic("Stale");
+      await admin.query("UPDATE mcp_oauth_clients SET created_at = now() - interval '31 minutes' WHERE id = $1", [stale]);
+      await registerPublic("Fresh");
+      const { rows } = await admin.query("SELECT 1 FROM mcp_oauth_clients WHERE id = $1", [stale]);
+      expect(rows).toHaveLength(0);
     });
   });
 
@@ -693,6 +798,12 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
       }
       const role = await runtime.query("SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user");
       expect(role.rows[0].rolbypassrls).toBe(false);
+    });
+
+    it("issue_code refuses an unregistered https redirect URI even with an owner context", async () => {
+      const clientId = await registerPublic();
+      expect(await issueCodeAs(ownerA, "owner", clientId, "https://evil.example/cb")).toBe(false);
+      expect(await issueCodeAs(ownerA, "owner", clientId)).toBe(true);
     });
 
     it("issue_code refuses without a session context", async () => {

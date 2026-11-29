@@ -2,9 +2,9 @@ import { OAuthClientMetadataSchema } from "@modelcontextprotocol/sdk/shared/auth
 import { logger } from "@/lib/logger";
 import { clientNames, validateRedirectUris } from "@/lib/mcp/oauth/client-metadata";
 import { publicBaseUrl } from "@/lib/mcp/oauth/config";
-import { declaredTooLarge, notConfigured, oauthError, oauthJson, preflight } from "@/lib/mcp/oauth/http";
-import { RegistrationLimitError, registerClient, type AuthMethod } from "@/lib/mcp/oauth/store";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { declaredTooLarge, notConfigured, oauthError, oauthJson, oauthRateLimitKey, preflight } from "@/lib/mcp/oauth/http";
+import { registerClient, type AuthMethod } from "@/lib/mcp/oauth/store";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,12 +20,13 @@ const badMetadata = (description: string) => oauthError("invalid_client_metadata
  * RFC 7591 dynamic client registration, as the MCP authorization spec
  * expects connector apps to use (TASK-261). Open by nature, so it is rate
  * limited per IP, bounded in size, and a registration does nothing until the
- * owner approves it on the consent page (unapproved ones expire in a day).
+ * owner approves it on the consent page. Unapproved ones expire after 30
+ * minutes; at most 50 wait at once, the oldest evicted first.
  */
 export async function POST(req: Request): Promise<Response> {
   const base = publicBaseUrl(req);
   if (!base) return notConfigured();
-  if (!checkRateLimit(`mcp-oauth-register:${getClientIp(req)}`, REGISTER_RATE_LIMIT).allowed) {
+  if (!checkRateLimit(`mcp-oauth-register:${oauthRateLimitKey(req)}`, REGISTER_RATE_LIMIT).allowed) {
     return oauthError("temporarily_unavailable", "Too many registrations; try again later", 429, {
       "Retry-After": "3600",
     });
@@ -62,20 +63,12 @@ export async function POST(req: Request): Promise<Response> {
   const names = clientNames(meta.client_name, uris.uris[0]);
   if (!names.ok) return badMetadata(names.error);
 
-  let registered: { clientId: string; clientSecret: string | null };
-  try {
-    registered = await registerClient({
-      name: names.name,
-      slug: names.slug,
-      redirectUris: uris.uris,
-      authMethod,
-    });
-  } catch (err) {
-    if (err instanceof RegistrationLimitError) {
-      return oauthError("temporarily_unavailable", "Too many apps are waiting for approval", 503);
-    }
-    throw err;
-  }
+  const registered = await registerClient({
+    name: names.name,
+    slug: names.slug,
+    redirectUris: uris.uris,
+    authMethod,
+  });
   logger.info("mcp oauth client registered", { clientId: registered.clientId, name: names.name });
 
   return oauthJson(

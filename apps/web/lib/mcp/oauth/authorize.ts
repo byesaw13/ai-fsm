@@ -31,7 +31,12 @@ export type AuthorizeParse =
   | { kind: "ok"; request: AuthorizeRequest }
   /** Client or redirect URI cannot be trusted: show an error, never redirect. */
   | { kind: "fatal"; status: number; message: string }
-  /** Trusted redirect URI: send the error back to the app (RFC 6749 4.1.2.1). */
+  /**
+   * Trusted redirect URI of an app the owner already approved: send the error
+   * back to it (RFC 6749 4.1.2.1). Unapproved apps get the error page instead,
+   * or anyone could register a URI and use us as an open redirector
+   * (RFC 9700 4.11.2).
+   */
   | { kind: "redirect"; location: string };
 
 /** redirect_uri plus code/error, state and iss (RFC 9207). */
@@ -75,10 +80,13 @@ export async function parseAuthorizeRequest(params: URLSearchParams, base: strin
   }
 
   const state = params.get("state");
-  const fail = (error: string, description: string): AuthorizeParse => ({
-    kind: "redirect",
-    location: redirectWith(redirectUri, base, state, { error, error_description: description }),
-  });
+  const fail = (error: string, description: string): AuthorizeParse =>
+    client.account_id === null
+      ? { kind: "fatal", status: 400, message: `The app sent an invalid sign-in request (${error}: ${description}).` }
+      : {
+          kind: "redirect",
+          location: redirectWith(redirectUri, base, state, { error, error_description: description }),
+        };
   if (state !== null && state.length > MAX_STATE_LENGTH) return fail("invalid_request", "state is too long");
   if (params.get("response_type") !== "code") {
     return fail("unsupported_response_type", "Only response_type=code is supported");

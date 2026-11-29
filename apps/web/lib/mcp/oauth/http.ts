@@ -41,6 +41,21 @@ export function notConfigured(): Response {
 
 const MAX_FORM_BYTES = 16 * 1024;
 
+/**
+ * Rate-limit key for the open OAuth endpoints. Production traffic arrives
+ * through Cloudflare, whose edge overwrites CF-Connecting-IP with the real
+ * client address; the first X-Forwarded-For value (lib/rate-limit getClientIp)
+ * is client-controlled there, so it is not used. Without CF-Connecting-IP
+ * (LAN/dev) the right-most X-Forwarded-For hop, appended by the nearest proxy,
+ * is used. getClientIp itself is left unchanged for its other callers.
+ */
+export function oauthRateLimitKey(req: Request): string {
+  const cf = req.headers.get("cf-connecting-ip")?.trim();
+  if (cf) return cf;
+  const hops = (req.headers.get("x-forwarded-for") ?? "").split(",").map((h) => h.trim()).filter(Boolean);
+  return hops.at(-1) ?? "unknown";
+}
+
 /** Refuse before reading when Content-Length already says the body is too big. */
 export function declaredTooLarge(req: Request, maxBytes: number): boolean {
   const length = Number(req.headers.get("content-length") ?? "0");

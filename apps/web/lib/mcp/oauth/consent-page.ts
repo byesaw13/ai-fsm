@@ -31,7 +31,9 @@ function securityHeaders(formActionOrigin: string | null): Record<string, string
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store",
     "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
+    // same-origin, not no-referrer: under no-referrer browsers send
+    // `Origin: null` on the consent POST. Nothing leaks to the app's origin.
+    "Referrer-Policy": "same-origin",
     "Content-Security-Policy": [
       "default-src 'none'",
       "style-src 'unsafe-inline'",

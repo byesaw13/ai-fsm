@@ -28,8 +28,6 @@ export interface OAuthClient {
   revoked: boolean;
 }
 
-export class RegistrationLimitError extends Error {}
-
 export async function registerClient(input: {
   name: string;
   slug: string;
@@ -37,18 +35,11 @@ export async function registerClient(input: {
   authMethod: AuthMethod;
 }): Promise<{ clientId: string; clientSecret: string | null }> {
   const clientSecret = input.authMethod === "none" ? null : randomSecret();
-  try {
-    const rows = await query<{ id: string }>(
-      `SELECT mcp_oauth_register_client($1, $2, $3, $4, $5) AS id`,
-      [input.name, input.slug, input.redirectUris, input.authMethod, clientSecret && sha256Hex(clientSecret)],
-    );
-    return { clientId: rows[0].id, clientSecret };
-  } catch (err) {
-    if (err instanceof Error && err.message.includes("mcp_oauth_registration_limit")) {
-      throw new RegistrationLimitError("too many pending registrations");
-    }
-    throw err;
-  }
+  const rows = await query<{ id: string }>(
+    `SELECT mcp_oauth_register_client($1, $2, $3, $4, $5) AS id`,
+    [input.name, input.slug, input.redirectUris, input.authMethod, clientSecret && sha256Hex(clientSecret)],
+  );
+  return { clientId: rows[0].id, clientSecret };
 }
 
 export async function getClient(clientId: string): Promise<OAuthClient | null> {
@@ -159,7 +150,7 @@ export async function revokeClientToken(token: string, clientId: string): Promis
 /**
  * Resolve an access token to the approving user's session, with `client`
  * set to the app's audit slug. Null for unknown, expired or revoked tokens,
- * revoked apps, and users no longer owner/admin.
+ * revoked apps, and users who are no longer the owner.
  */
 export async function resolveAccessToken(token: string, traceId: string): Promise<AuthSession | null> {
   if (!ISSUED_SECRET.test(token)) return null;
