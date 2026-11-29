@@ -18,7 +18,7 @@ import priceEstimate from "./price-estimate";
 import eventsSince from "./events-since";
 import createDraftEstimate from "./write/create-draft-estimate";
 import updateEstimateLines from "./write/update-estimate-lines";
-import addOwnerAdjustment from "./write/add-owner-adjustment";
+import setOwnerAdjustment from "./write/set-owner-adjustment";
 import bookVisit from "./write/book-visit";
 import updatePricingSetting from "./write/update-pricing-setting";
 import updatePriceBookItem from "./write/update-price-book-item";
@@ -49,7 +49,7 @@ export const readTools: ToolModule[] = [
 export const writeTools: WriteToolModule[] = [
   createDraftEstimate,
   updateEstimateLines,
-  addOwnerAdjustment,
+  setOwnerAdjustment,
   bookVisit,
   updatePricingSetting,
   updatePriceBookItem,

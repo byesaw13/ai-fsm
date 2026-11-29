@@ -26,7 +26,7 @@ const EXPECTED = [
 const EXPECTED_WRITE = [
   "create_draft_estimate",
   "update_estimate_lines",
-  "add_owner_adjustment",
+  "set_owner_adjustment",
   "book_visit",
   "update_pricing_setting",
   "update_price_book_item",

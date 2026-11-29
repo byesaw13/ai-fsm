@@ -41,7 +41,7 @@ const TOKEN = "mcp-integration-token-0123456789-abcdef";
 
 const EXPECTED_TOOLS = [
   "add_note",
-  "add_owner_adjustment",
+  "set_owner_adjustment",
   "book_visit",
   "create_draft_estimate",
   "events_since",
@@ -66,7 +66,7 @@ const EXPECTED_TOOLS = [
   "update_pricing_setting",
 ];
 const WRITE_TOOLS = new Set([
-  "add_note", "add_owner_adjustment", "book_visit", "create_draft_estimate",
+  "add_note", "set_owner_adjustment", "book_visit", "create_draft_estimate",
   "update_estimate_lines", "update_price_book_item", "update_pricing_setting",
 ]);
 
@@ -302,7 +302,7 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     const client = await connect(auth);
     try {
       const { tools } = await client.listTools();
-      expect(tools.map((t) => t.name).sort()).toEqual(EXPECTED_TOOLS);
+      expect(tools.map((t) => t.name).sort()).toEqual([...EXPECTED_TOOLS].sort());
       for (const t of tools) {
         if (WRITE_TOOLS.has(t.name)) expect(t.annotations?.destructiveHint).toBe(true);
         else expect(t.annotations?.readOnlyHint).toBe(true);

@@ -1,8 +1,7 @@
 import { z } from "zod";
 import type { Session, WriteToolModule } from "../types";
 import { DESTRUCTIVE } from "../shared";
-import { callInternalApi } from "../../internal-api";
-import { clientOf } from "./client-name";
+import { callRoute } from "./call-route";
 
 const inputShape = {
   property_id: z.string().uuid().describe("Property UUID (notes live on the property's permanent record)"),
@@ -14,13 +13,10 @@ const schema = z.object(inputShape);
 
 export async function run(ctx: Session, input: unknown): Promise<unknown> {
   const { property_id, ...rest } = schema.parse(input);
-  const { json } = await callInternalApi(
-    clientOf(ctx),
-    "POST",
-    `/api/v1/properties/${property_id}/notes`,
-    { ...rest, source: "office" },
-    { traceId: ctx.traceId },
-  );
+  const { json } = await callRoute(ctx, "POST", `/api/v1/properties/${property_id}/notes`, {
+    ...rest,
+    source: "office",
+  });
   const note = (json as { data: Record<string, unknown> }).data;
   return { note_id: note.id, property_id, pinned: note.pinned, created_at: note.created_at };
 }

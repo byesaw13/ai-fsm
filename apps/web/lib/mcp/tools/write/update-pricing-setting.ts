@@ -1,8 +1,7 @@
 import { z } from "zod";
 import type { Session, WriteToolModule } from "../types";
 import { DESTRUCTIVE } from "../shared";
-import { callInternalApi } from "../../internal-api";
-import { clientOf } from "./client-name";
+import { callRoute } from "./call-route";
 
 const inputShape = {
   labor_cost_cents_per_hour: z.number().int().optional().describe("What labor costs the business, cents/hour"),
@@ -21,9 +20,7 @@ const schema = z.object(inputShape);
 
 export async function run(ctx: Session, input: unknown): Promise<unknown> {
   const body = schema.parse(input);
-  const { json } = await callInternalApi(clientOf(ctx), "PATCH", "/api/v1/pricing/settings", body, {
-    traceId: ctx.traceId,
-  });
+  const { json } = await callRoute(ctx, "PATCH", "/api/v1/pricing/settings", body);
   return { settings: (json as { data: unknown }).data };
 }
 

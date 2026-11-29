@@ -1,8 +1,7 @@
 import { z } from "zod";
 import type { Session, WriteToolModule } from "../types";
-import { DESTRUCTIVE } from "../shared";
-import { callInternalApi } from "../../internal-api";
-import { clientOf } from "./client-name";
+import { DESTRUCTIVE, money } from "../shared";
+import { callRoute } from "./call-route";
 import { lineItemInput } from "./line-item";
 
 const inputShape = {
@@ -24,9 +23,18 @@ const schema = z.object(inputShape);
 
 export async function run(ctx: Session, input: unknown): Promise<unknown> {
   const body = schema.parse(input);
-  const { json } = await callInternalApi(clientOf(ctx), "POST", "/api/v1/estimates", body, { traceId: ctx.traceId });
-  const created = json as { id: string; engineResult?: { summary?: { totalCents?: number } } };
-  return { estimate_id: created.id, status: "draft", ...(created.engineResult ? { engine_result: created.engineResult } : {}) };
+  const { json } = await callRoute(ctx, "POST", "/api/v1/estimates", body);
+  const created = json as { id: string; engineResult?: unknown };
+  // The version later estimate writes must pass back.
+  const { json: read } = await callRoute(ctx, "GET", `/api/v1/estimates/${created.id}`);
+  const est = (read as { data: { updated_at: string; total_cents: number } }).data;
+  return {
+    estimate_id: created.id,
+    status: "draft",
+    updated_at: est.updated_at,
+    total: money(est.total_cents),
+    ...(created.engineResult ? { engine_result: created.engineResult } : {}),
+  };
 }
 
 const tool: WriteToolModule = {
@@ -37,7 +45,7 @@ const tool: WriteToolModule = {
     "Create a DRAFT estimate in ai-fsm through its own estimate route (validation, pricing guardrails, audit log). Nothing is sent to the customer; the owner reviews and sends it from ai-fsm.",
   inputShape,
   annotations: DESTRUCTIVE,
-  routes: ["POST /api/v1/estimates"],
+  routes: ["POST /api/v1/estimates", "GET /api/v1/estimates/:id"],
   run,
 };
 

@@ -93,6 +93,8 @@ export async function findEligibleVisits(
        AND v.status = 'scheduled'
        AND v.scheduled_start > now()
        AND v.scheduled_start <= now() + ($2 || ' hours')::interval
+       -- Booked through /api/mcp and not yet confirmed by the owner (TASK-261).
+       AND NOT v.customer_notices_held
        AND NOT EXISTS (
          SELECT 1 FROM audit_log al
          WHERE al.entity_type = 'visit_reminder'

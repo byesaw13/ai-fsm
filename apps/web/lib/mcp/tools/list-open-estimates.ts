@@ -16,13 +16,15 @@ type Row = {
   sent_at: string | null;
   expires_at: string | null;
   client_name: string;
+  tax_cents?: number;
+  updated_at?: string | Date;
 };
 
 export async function run(exec: Executor, ctx: Session, input: unknown): Promise<unknown> {
   const { client_id, limit } = schema.parse(input);
   const { rows } = await exec.query<Row>(
     `SELECT e.id, e.status, e.total_cents, e.created_at, e.sent_at, e.expires_at,
-            c.name AS client_name
+            e.tax_cents, e.updated_at, c.name AS client_name
        FROM estimates e
        JOIN clients c ON c.id = e.client_id
       WHERE e.account_id = $1
@@ -44,6 +46,9 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
       created_at: r.created_at,
       sent_at: r.sent_at,
       expires_at: r.expires_at,
+      tax: money(r.tax_cents),
+      // Pass back as updated_at to update_estimate_lines / set_owner_adjustment.
+      updated_at: r.updated_at instanceof Date ? r.updated_at.toISOString() : (r.updated_at ?? null),
     };
   });
 
@@ -54,7 +59,7 @@ const tool: ToolModule = {
   name: "list_open_estimates",
   title: "Open estimates",
   description:
-    "List estimates not yet decided (status draft or sent), newest first. Optionally filter by customer. Includes the combined pipeline value.",
+    "List estimates not yet decided (status draft or sent), newest first. Optionally filter by customer. Includes the combined pipeline value, and each estimate's updated_at (the version the estimate write tools need).",
   inputShape,
   annotations: READ_ONLY,
   run,

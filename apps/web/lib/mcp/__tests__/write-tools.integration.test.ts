@@ -23,8 +23,12 @@ vi.mock("../../env", () => ({
   getEnv: () => ({ DATABASE_URL: process.env.TEST_RUNTIME_DATABASE_URL, AUTH_SECRET: "x".repeat(32) }),
 }));
 // Route handlers read the cookie session first; these requests carry none.
+// A test can sign in as an app user by setting cookieSession.token.
+const cookieSession = vi.hoisted(() => ({ token: undefined as string | undefined }));
 vi.mock("next/headers", () => ({
-  cookies: async () => ({ get: () => undefined }),
+  cookies: async () => ({
+    get: (name: string) => (name === "fsm_session" && cookieSession.token ? { value: cookieSession.token } : undefined),
+  }),
   headers: async () => new Headers(),
 }));
 
@@ -35,6 +39,9 @@ import { POST as VISITS_POST } from "../../../app/api/v1/jobs/[id]/visits/route"
 import { PATCH as PRICING_PATCH } from "../../../app/api/v1/pricing/settings/route";
 import { PATCH as PRICE_BOOK_PATCH } from "../../../app/api/v1/price-book/[id]/route";
 import { POST as NOTES_POST } from "../../../app/api/v1/properties/[id]/notes/route";
+import { POST as RELEASE_NOTICES_POST } from "../../../app/api/v1/visits/[id]/release-notices/route";
+import { createSession } from "../../auth/session";
+import createDraftEstimateTool from "../tools/write/create-draft-estimate";
 import { getPool } from "../../db";
 import { rowToPricingSettings } from "../../pricing/settings";
 
@@ -114,6 +121,8 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
   let walkVisit: string;
   let priceBookId: string;
   let priceBookBefore: Record<string, unknown>;
+  let invoiceOnlyInWorkflow: string;
+  let bookedVisit: string;
   const realFetch = globalThis.fetch;
   const savedEnv = { ...process.env };
 
@@ -187,6 +196,20 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
               ($1, 'visit.completed', 'visit', $3, now() - interval '60 seconds')`,
       [accountA, estForEvent, walkVisit],
     );
+    const invoiceX = randomUUID();
+    const invoiceY = randomUUID();
+    await admin.query(
+      `INSERT INTO attention_events (account_id, type, entity_type, entity_id, title, href, created_at)
+       VALUES ($1, 'invoice.paid', 'invoice', $2, 'Invoice paid', '/app/invoices/x', now() - interval '50 seconds')`,
+      [accountA, invoiceX],
+    );
+    await admin.query(
+      `INSERT INTO workflow_events (account_id, event_type, entity_type, entity_id, created_at)
+       VALUES ($1, 'invoice.paid', 'invoice', $2, now() - interval '49 seconds'),
+              ($1, 'invoice.paid', 'invoice', $3, now() - interval '40 seconds')`,
+      [accountA, invoiceX, invoiceY],
+    );
+    invoiceOnlyInWorkflow = invoiceY;
     await admin.query(
       `INSERT INTO communications_log (account_id, client_id, channel, direction, outcome, body_preview, created_at)
        VALUES ($1, $2, 'sms', 'inbound', 'received', 'Can you look at my porch?', now() - interval '90 seconds'),
@@ -236,23 +259,33 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     expect(r.body.total.cents).toBeGreaterThan(0);
   });
 
-  it("events_since merges the three sources in (occurred_at, id) order, and the cursor moves past them", async () => {
-    const first = await call("events_since", {});
+  it("events_since with no cursor starts from now; from_start replays in (occurred_at, id) order", async () => {
+    const fresh = await call("events_since", {});
+    expect(fresh.isError).toBe(false);
+    expect(fresh.body.events).toEqual([]);
+    expect(fresh.body.cursor).toBeTruthy();
+    expect((await call("events_since", { cursor: fresh.body.cursor })).body.events).toEqual([]);
+
+    const first = await call("events_since", { from_start: true });
     expect(first.isError).toBe(false);
-    expect(first.body.events.map((e: any) => e.kind)).toEqual(["estimate_responded", "text_in", "walkthrough_closed"]);
+    expect(first.body.events.map((e: any) => e.kind)).toEqual([
+      "estimate_responded", "text_in", "walkthrough_closed", "other", "other",
+    ]);
     expect(first.body.events[1]).toMatchObject({
       entity: { type: "client", id: clientA },
       summary: "Inbound sms: Can you look at my porch?",
     });
     expect(first.body.events[2].entity).toEqual({ type: "visit", id: walkVisit });
+    // invoice.paid in both tables is one event; workflow-only invoice.paid is kept.
+    expect(first.body.events[4].entity).toEqual({ type: "invoice", id: invoiceOnlyInWorkflow });
     expect(JSON.stringify(first.body)).not.toMatch(/other account|outbound decoy/);
 
     const again = await call("events_since", { cursor: first.body.cursor });
     expect(again.body.events).toEqual([]);
     expect(again.body.cursor).toBe(first.body.cursor);
 
-    const page1 = await call("events_since", { limit: 1 });
-    const page2 = await call("events_since", { cursor: page1.body.cursor, limit: 5 });
+    const page1 = await call("events_since", { from_start: true, limit: 1 });
+    const page2 = await call("events_since", { cursor: page1.body.cursor, limit: 2 });
     expect(page2.body.events.map((e: any) => e.kind)).toEqual(["text_in", "walkthrough_closed"]);
 
     const bad = await call("events_since", { cursor: "garbage" });
@@ -260,6 +293,8 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
   });
 
   let estimateId: string;
+  let version: string;
+  let stale: string;
 
   it("create_draft_estimate creates a draft through POST /api/v1/estimates, audited as test-client", async () => {
     const r = await call("create_draft_estimate", {
@@ -272,6 +307,9 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     });
     expect(r.isError).toBe(false);
     estimateId = r.body.estimate_id;
+    version = r.body.updated_at;
+    expect(version).toMatch(/^\d{4}-/);
+    expect(r.body.total.cents).toBe(37500);
     const { rows } = await admin.query("SELECT status, total_cents FROM estimates WHERE id = $1", [estimateId]);
     expect(rows[0]).toEqual({ status: "draft", total_cents: 37500 });
     const audit = await auditRows("estimate", estimateId);
@@ -296,11 +334,20 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
   });
 
   it("update_estimate_lines replaces the lines through PATCH /api/v1/estimates/[id]", async () => {
-    const r = await call("update_estimate_lines", {
+    const missing = await call("update_estimate_lines", {
       estimate_id: estimateId,
       line_items: [{ description: "Porch repair labor", quantity: 4, unit_price_cents: 11000 }],
     });
+    expect(missing.isError).toBe(true);
+
+    const r = await call("update_estimate_lines", {
+      estimate_id: estimateId,
+      updated_at: version,
+      line_items: [{ description: "Porch repair labor", quantity: 4, unit_price_cents: 11000 }],
+    });
     expect(r.isError).toBe(false);
+    stale = version;
+    version = r.body.updated_at;
     const { rows } = await admin.query("SELECT total_cents FROM estimates WHERE id = $1", [estimateId]);
     expect(rows[0].total_cents).toBe(44000);
     const lines = await admin.query("SELECT quantity FROM estimate_line_items WHERE estimate_id = $1", [estimateId]);
@@ -310,30 +357,35 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     expectAttributed(updates);
   });
 
-  it("a stale updated_at comes back as the route's 409 message and changes nothing", async () => {
+  it("a stale updated_at comes back as a clear stale-edit error and changes nothing", async () => {
     const r = await call("update_estimate_lines", {
       estimate_id: estimateId,
-      updated_at: "2020-01-01T00:00:00.000Z",
+      updated_at: stale,
       line_items: [{ description: "x", quantity: 1, unit_price_cents: 1 }],
     });
     expect(r.isError).toBe(true);
-    expect(r.body.error).not.toMatch(/Internal error/);
+    expect(r.body.error).toMatch(/changed since you opened it.*retry with the new updated_at/);
+    const adj = await call("set_owner_adjustment", {
+      estimate_id: estimateId, updated_at: stale, kind: "risk_adjustment", amount_cents: 1, reason: "late",
+    });
+    expect(adj.isError).toBe(true);
+    expect(adj.body.error).toMatch(/changed since you opened it/);
     const { rows } = await admin.query("SELECT total_cents FROM estimates WHERE id = $1", [estimateId]);
     expect(rows[0].total_cents).toBe(44000);
   });
 
-  it("add_owner_adjustment requires a reason and records it in the audit row", async () => {
-    const missing = await call("add_owner_adjustment", { estimate_id: estimateId, kind: "risk_adjustment", amount_cents: 5000 });
+  it("set_owner_adjustment requires a reason and records it in the audit row", async () => {
+    const missing = await call("set_owner_adjustment", { estimate_id: estimateId, updated_at: version, kind: "risk_adjustment", amount_cents: 5000 });
     expect(missing.isError).toBe(true);
-    const blank = await call("add_owner_adjustment", {
-      estimate_id: estimateId, kind: "risk_adjustment", amount_cents: 5000, reason: "  ",
+    const blank = await call("set_owner_adjustment", {
+      estimate_id: estimateId, updated_at: version, kind: "risk_adjustment", amount_cents: 5000, reason: "  ",
     });
     expect(blank.isError).toBe(true);
     expect((await admin.query("SELECT risk_adjustment_cents FROM estimates WHERE id = $1", [estimateId])).rows[0])
       .toEqual({ risk_adjustment_cents: 0 });
 
-    const r = await call("add_owner_adjustment", {
-      estimate_id: estimateId, kind: "risk_adjustment", amount_cents: 5000, reason: "Rotten sill likely under the porch",
+    const r = await call("set_owner_adjustment", {
+      estimate_id: estimateId, updated_at: version, kind: "risk_adjustment", amount_cents: 5000, reason: "Rotten sill likely under the porch",
     });
     expect(r.isError).toBe(false);
     const { rows } = await admin.query(
@@ -347,6 +399,46 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     expectAttributed([last]);
   });
 
+  it("a taxed estimate keeps its tax, or the write is refused", async () => {
+    const created = await call("create_draft_estimate", {
+      client_id: clientA,
+      tax_rate: 10,
+      line_items: [{ description: "Taxable labor", quantity: 1, unit_price_cents: 10000 }],
+    });
+    const id = created.body.estimate_id;
+    expect((await admin.query("SELECT tax_cents FROM estimates WHERE id = $1", [id])).rows[0].tax_cents).toBe(1000);
+    const lines = [{ description: "Taxable labor", quantity: 2, unit_price_cents: 10000 }];
+
+    const refused = await call("update_estimate_lines", { estimate_id: id, updated_at: created.body.updated_at, line_items: lines });
+    expect(refused.isError).toBe(true);
+    expect(refused.body.error).toMatch(/taxed; pass tax_rate/);
+    const adj = await call("set_owner_adjustment", {
+      estimate_id: id, updated_at: created.body.updated_at, kind: "travel_surcharge", amount_cents: 500, reason: "far",
+    });
+    expect(adj.isError).toBe(true);
+    expect((await admin.query("SELECT tax_cents, total_cents FROM estimates WHERE id = $1", [id])).rows[0])
+      .toEqual({ tax_cents: 1000, total_cents: 11000 });
+
+    const kept = await call("update_estimate_lines", {
+      estimate_id: id, updated_at: created.body.updated_at, line_items: lines, tax_rate: 10,
+    });
+    expect(kept.isError).toBe(false);
+    expect((await admin.query("SELECT tax_cents, total_cents FROM estimates WHERE id = $1", [id])).rows[0])
+      .toEqual({ tax_cents: 2000, total_cents: 22000 });
+  });
+
+  it("a write refuses a caller whose account is not the service owner's (fails closed)", async () => {
+    const before = Number((await admin.query("SELECT count(*) FROM estimates WHERE account_id = $1", [accountB])).rows[0].count);
+    await expect(
+      createDraftEstimateTool.run(
+        { userId: ownerB, accountId: accountB, role: "owner", traceId: randomUUID(), client: CLIENT },
+        { client_id: clientB },
+      ),
+    ).rejects.toThrow(/account does not match/);
+    const after = Number((await admin.query("SELECT count(*) FROM estimates WHERE account_id = $1", [accountB])).rows[0].count);
+    expect(after).toBe(before);
+  });
+
   it("book_visit books a sales_walkthrough through POST /api/v1/jobs/[id]/visits", async () => {
     const start = new Date(Date.now() + 2 * 86400_000);
     const r = await call("book_visit", {
@@ -356,7 +448,8 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       scheduled_end: new Date(start.getTime() + 3600_000).toISOString(),
     });
     expect(r.isError).toBe(false);
-    expect(r.body).toMatchObject({ visit_type: "sales_walkthrough", status: "scheduled" });
+    expect(r.body).toMatchObject({ visit_type: "sales_walkthrough", status: "scheduled", customer_notices_held: true });
+    bookedVisit = r.body.visit_id;
     const { rows } = await admin.query("SELECT job_id, visit_type FROM visits WHERE id = $1", [r.body.visit_id]);
     expect(rows[0]).toEqual({ job_id: jobA, visit_type: "sales_walkthrough" });
     expectAttributed(await auditRows("visit", r.body.visit_id));
@@ -373,6 +466,44 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     });
     expect(r.isError).toBe(true);
     expect(r.body.error).toMatch(/overlaps an existing visit/);
+  });
+
+  it("only a signed-in owner releases the hold; app-booked visits are never held", async () => {
+    const releaseReq = (headers: Record<string, string>) =>
+      new NextRequest(`http://localhost/api/v1/visits/${bookedVisit}/release-notices`, { method: "POST", headers });
+    const service = await RELEASE_NOTICES_POST(releaseReq({ authorization: `Bearer ${TOKEN}`, "x-mcp-client": CLIENT }));
+    expect(service.status).toBe(403);
+    expect((await admin.query("SELECT customer_notices_held FROM visits WHERE id = $1", [bookedVisit])).rows[0])
+      .toEqual({ customer_notices_held: true });
+
+    cookieSession.token = await createSession({ userId: ownerA, accountId: accountA, role: "owner" });
+    try {
+      const ok = await RELEASE_NOTICES_POST(releaseReq({}));
+      expect(ok.status).toBe(200);
+      const { rows } = await admin.query(
+        "SELECT customer_notices_held, notices_confirmed_at IS NOT NULL AS confirmed FROM visits WHERE id = $1",
+        [bookedVisit],
+      );
+      expect(rows[0]).toEqual({ customer_notices_held: false, confirmed: true });
+      expect((await RELEASE_NOTICES_POST(releaseReq({}))).status).toBe(404);
+
+      const start = new Date(Date.now() + 5 * 86400_000);
+      const appBooked = await VISITS_POST(
+        new NextRequest(`http://localhost/api/v1/jobs/${jobA}/visits`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            visit_type: "sales_walkthrough",
+            scheduled_start: start.toISOString(),
+            scheduled_end: new Date(start.getTime() + 3600_000).toISOString(),
+          }),
+        }),
+      );
+      expect(appBooked.status).toBe(201);
+      expect((await appBooked.json()).data.customer_notices_held).toBe(false);
+    } finally {
+      cookieSession.token = undefined;
+    }
   });
 
   it("update_pricing_setting changes the setting through PATCH /api/v1/pricing/settings", async () => {
@@ -393,17 +524,24 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
   });
 
   it("update_price_book_item edits a service through the new PATCH /api/v1/price-book/[id]", async () => {
-    const r = await call("update_price_book_item", { id: priceBookId, name: "Accent wall painting (IT)", default_price_cents: 33300 });
+    const min = Number(priceBookBefore.price_min_cents);
+    const r = await call("update_price_book_item", { id: priceBookId, name: "Accent wall painting (IT)", default_price_cents: min });
     expect(r.isError).toBe(false);
     const { rows } = await admin.query("SELECT name, default_price_cents FROM price_book WHERE id = $1", [priceBookId]);
-    expect(rows[0]).toEqual({ name: "Accent wall painting (IT)", default_price_cents: 33300 });
+    expect(rows[0]).toEqual({ name: "Accent wall painting (IT)", default_price_cents: min });
     const audit = await auditRows("price_book", priceBookId);
-    expect(audit[0].new_value).toEqual({ name: "Accent wall painting (IT)", default_price_cents: 33300 });
+    expect(audit[0].new_value).toEqual({ name: "Accent wall painting (IT)", default_price_cents: min });
     expectAttributed(audit);
 
     const bad = await call("update_price_book_item", { id: priceBookId, price_min_cents: 100, price_max_cents: 50 });
     expect(bad.isError).toBe(true);
     expect(bad.body.error).toBe("Maximum price cannot be below the minimum price");
+    const outside = await call("update_price_book_item", { id: priceBookId, default_price_cents: min + 1, price_max_cents: min });
+    expect(outside.body.error).toBe("Default price must be within the minimum and maximum price");
+    const hours = await call("update_price_book_item", {
+      id: priceBookId, labor_hours_low: 1, labor_hours_high: 2, labor_hours_typical: 3,
+    });
+    expect(hours.body.error).toBe("Typical labor hours must be within low and high");
   });
 
   it("add_note adds an office note through POST /api/v1/properties/[id]/notes, now audited", async () => {

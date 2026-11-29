@@ -13,7 +13,11 @@ const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const cents = z.number().int().nonnegative();
 const hours = z.number().nonnegative().max(999).nullable();
 
-/** Editable price-book fields (TASK-261). Code, category and tier stay fixed. */
+/**
+ * Editable price-book fields (TASK-261). Code, category and tier stay fixed.
+ * price_book is global (no account_id): any owner/admin edit applies to every
+ * estimate that uses the service.
+ */
 const patchSchema = z
   .object({
     name: z.string().trim().min(1).max(255),
@@ -73,10 +77,22 @@ export const PATCH = withRole(["owner", "admin"], async (request: NextRequest, s
       if (next.price_max_cents != null && Number(next.price_max_cents) < min) {
         return { error: "Maximum price cannot be below the minimum price" };
       }
-      const low = next.labor_hours_low == null ? null : Number(next.labor_hours_low);
-      const high = next.labor_hours_high == null ? null : Number(next.labor_hours_high);
+      const max = next.price_max_cents == null ? null : Number(next.price_max_cents);
+      if (next.default_price_cents != null) {
+        const def = Number(next.default_price_cents);
+        if (def < min || (max != null && def > max)) {
+          return { error: "Default price must be within the minimum and maximum price" };
+        }
+      }
+      const num = (v: unknown) => (v == null ? null : Number(v));
+      const low = num(next.labor_hours_low);
+      const typical = num(next.labor_hours_typical);
+      const high = num(next.labor_hours_high);
       if (low != null && high != null && low > high) {
         return { error: "Labor hours low cannot be above high" };
+      }
+      if (typical != null && ((low != null && typical < low) || (high != null && typical > high))) {
+        return { error: "Typical labor hours must be within low and high" };
       }
 
       const keys = COLUMNS.filter((c) => c in patch);

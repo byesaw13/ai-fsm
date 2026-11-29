@@ -5,13 +5,19 @@ import { READ_ONLY } from "./shared";
 /**
  * One feed over three sources, oldest first by (occurred_at, id):
  *   - attention_events (customer opened/approved/declined, payments, requests, missed calls)
- *   - workflow_events (visit completed/scheduled/cancelled, sends, payments) — minus the
- *     types attention_events already records, so one estimate response is one event
+ *   - workflow_events (visit completed/scheduled/cancelled, sends, payments) — minus a
+ *     row attention_events also recorded (same type and entity), so one estimate
+ *     response or payment is one event
  *   - inbound communications_log (texts, calls, emails from customers)
  *
  * Rows become visible only after SETTLE_SECONDS: created_at is the writer's
  * transaction start, so a slow transaction can commit a row older than one
- * already returned. The lag keeps the cursor from skipping it.
+ * already returned. The lag keeps the cursor from skipping it, so an event shows
+ * up 10 seconds after it happens at the earliest.
+ *
+ * With no cursor the call starts at "now" (an empty page and a cursor), so a
+ * new reader does not replay history; `from_start: true` replays everything
+ * retained instead.
  */
 const SETTLE_SECONDS = 10;
 const WALKTHROUGH_TYPES = ["sales_walkthrough", "site_visit"];
@@ -19,8 +25,11 @@ const COVERED_BY_ATTENTION = ["estimate.approved", "estimate.declined", "invoice
 
 export type EventKind = "text_in" | "visit_closed" | "walkthrough_closed" | "estimate_responded" | "other";
 
+const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+
 const inputShape = {
-  cursor: z.string().optional().describe("The cursor from the previous call; omit to start from the oldest retained event"),
+  cursor: z.string().optional().describe("The cursor from the previous call. Omit it to start from now (empty page plus a cursor)."),
+  from_start: z.boolean().optional().describe("With no cursor: replay every retained event from the oldest instead of starting from now"),
   limit: z.number().int().min(1).max(200).default(100).describe("Max events (1-200, default 100)"),
 };
 const schema = z.object(inputShape);
@@ -71,7 +80,14 @@ function summaryOf(row: Row): string {
 }
 
 export async function run(exec: Executor, ctx: Session, input: unknown): Promise<unknown> {
-  const { cursor, limit } = schema.parse(input);
+  const { cursor, limit, from_start } = schema.parse(input);
+  if (!cursor && !from_start) {
+    const { rows } = await exec.query<{ now: string }>(
+      `SELECT to_char((now() - make_interval(secs => $1)) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS now`,
+      [SETTLE_SECONDS],
+    );
+    return { events: [], cursor: encodeCursor(rows[0].now, NIL_UUID) };
+  }
   const after = cursor ? decodeCursor(cursor) : null;
 
   const { rows } = await exec.query<Row>(
@@ -87,7 +103,11 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
          FROM workflow_events w
          LEFT JOIN visits v
            ON w.entity_type = 'visit' AND v.id = w.entity_id AND v.account_id = w.account_id
-        WHERE w.account_id = $1 AND w.event_type <> ALL($5::text[])
+        WHERE w.account_id = $1
+          AND NOT (w.event_type = ANY($5::text[]) AND EXISTS (
+                SELECT 1 FROM attention_events a2
+                 WHERE a2.account_id = w.account_id AND a2.type = w.event_type
+                   AND a2.entity_id = w.entity_id))
        UNION ALL
        SELECT c.id, c.created_at, 'communication', 'communication.inbound',
               CASE WHEN c.client_id IS NOT NULL THEN 'client'

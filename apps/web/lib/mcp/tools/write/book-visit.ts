@@ -1,8 +1,7 @@
 import { z } from "zod";
 import type { Session, WriteToolModule } from "../types";
 import { DESTRUCTIVE } from "../shared";
-import { callInternalApi } from "../../internal-api";
-import { clientOf } from "./client-name";
+import { callRoute } from "./call-route";
 
 const inputShape = {
   job_id: z.string().uuid().describe("Job UUID the visit belongs to"),
@@ -21,9 +20,7 @@ const schema = z.object(inputShape);
 
 export async function run(ctx: Session, input: unknown): Promise<unknown> {
   const { job_id, ...body } = schema.parse(input);
-  const { json } = await callInternalApi(clientOf(ctx), "POST", `/api/v1/jobs/${job_id}/visits`, body, {
-    traceId: ctx.traceId,
-  });
+  const { json } = await callRoute(ctx, "POST", `/api/v1/jobs/${job_id}/visits`, body);
   const visit = (json as { data: Record<string, unknown> }).data;
   return {
     visit_id: visit.id,
@@ -32,6 +29,7 @@ export async function run(ctx: Session, input: unknown): Promise<unknown> {
     status: visit.status,
     scheduled_start: visit.scheduled_start,
     scheduled_end: visit.scheduled_end,
+    customer_notices_held: visit.customer_notices_held,
   };
 }
 
@@ -40,7 +38,7 @@ const tool: WriteToolModule = {
   name: "book_visit",
   title: "Book a visit",
   description:
-    "Schedule a visit on a job (a work day, or a sales_walkthrough) through ai-fsm's visit route, which checks overlaps and job state and writes the audit log. The tool itself sends nothing; ai-fsm's own booking automations run as they do for any visit.",
+    "Schedule a visit on a job (a work day, or a sales_walkthrough) through ai-fsm's visit route, which checks overlaps and job state and writes the audit log. The visit is held: no confirmation, reminder or other message goes to the customer until the owner presses Confirm & notify customer on the visit in ai-fsm.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["POST /api/v1/jobs/:id/visits"],

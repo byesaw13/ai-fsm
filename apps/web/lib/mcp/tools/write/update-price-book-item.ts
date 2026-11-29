@@ -1,8 +1,7 @@
 import { z } from "zod";
 import type { Session, WriteToolModule } from "../types";
 import { DESTRUCTIVE } from "../shared";
-import { callInternalApi } from "../../internal-api";
-import { clientOf } from "./client-name";
+import { callRoute } from "./call-route";
 
 const inputShape = {
   id: z.string().uuid().describe("Price-book service UUID (from search_price_book)"),
@@ -25,9 +24,7 @@ const schema = z.object(inputShape);
 
 export async function run(ctx: Session, input: unknown): Promise<unknown> {
   const { id, ...body } = schema.parse(input);
-  const { json } = await callInternalApi(clientOf(ctx), "PATCH", `/api/v1/price-book/${id}`, body, {
-    traceId: ctx.traceId,
-  });
+  const { json } = await callRoute(ctx, "PATCH", `/api/v1/price-book/${id}`, body);
   return { item: (json as { data: unknown }).data };
 }
 

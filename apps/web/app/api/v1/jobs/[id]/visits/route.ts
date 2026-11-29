@@ -177,8 +177,8 @@ export const POST = withRole(
       }
 
       const { rows } = await client.query(
-        `INSERT INTO visits (account_id, job_id, work_order_id, assigned_user_id, scheduled_start, scheduled_end, tech_notes, visit_type)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        `INSERT INTO visits (account_id, job_id, work_order_id, assigned_user_id, scheduled_start, scheduled_end, tech_notes, visit_type, customer_notices_held)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING *`,
         [
           session.accountId,
@@ -189,6 +189,10 @@ export const POST = withRole(
           scheduled_end,
           tech_notes ?? null,
           visit_type,
+          // Service/MCP callers (DovetailsOS, connector apps): no booking
+          // confirmation or reminder reaches the customer until the owner
+          // confirms in the visit page (TASK-261). App users are never held.
+          !!session.client,
         ]
       );
 
