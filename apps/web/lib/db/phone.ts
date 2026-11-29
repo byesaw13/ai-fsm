@@ -162,6 +162,20 @@ export async function recordDeviceCheckIn(
   );
 }
 
+/**
+ * The device id the server already knows for this phone model, when exactly
+ * one phone of that model has checked in. A reinstalled app adopts it, so the
+ * calls and texts it rescans match what was logged before and are not logged
+ * twice. Two phones of the same model: null, and the app keeps its new id.
+ */
+export async function findDeviceIdByLabel(accountId: string, label: string): Promise<string | null> {
+  const rows = await query<{ device_id: string }>(
+    `SELECT device_id FROM phone_devices WHERE account_id = $1 AND label = $2 LIMIT 2`,
+    [accountId, label],
+  );
+  return rows.length === 1 ? rows[0].device_id : null;
+}
+
 export async function phoneLastSeen(accountId: string): Promise<Date | null> {
   const row = await queryOne<{ last_seen_at: Date | string }>(
     `SELECT last_seen_at FROM phone_devices

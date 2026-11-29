@@ -10,6 +10,7 @@ Code: `apps/android`. Server: `apps/web/app/api/internal/phone/*`,
 |---|---|
 | A customer texts the business line | `/api/internal/sms`, the same AI sorting as before. The phone shows the FSM's summary with **Send suggested reply**. |
 | You text a customer from the phone's Messages app | Logged on that customer's page as a text from you. |
+| A picture text, group text or long text (MMS) | The same as a text: the words, with "[photo]" or "[Group text]" noted. Photos themselves are not uploaded yet. |
 | A call with a customer's number (in or out, answered, missed, voicemail) | A timeline line on the customer page with the length of the call. |
 | A missed call or voicemail from a customer | A push alert, and **Call back** in Needs Attention until you call or text them. |
 | The FSM sends a text (on the way, reminder, quote, invoice, portal link) | Queued in `phone_outbox`, pulled by the phone within about 20 seconds, sent on the business SIM, and marked sent, delivered or failed. |
@@ -71,6 +72,10 @@ expire after 2 hours.
 
 ## Updates and signing
 
+A reinstalled app asks the server for the device id it knew this phone by
+(matched on the phone model) and reuses it, so its 7-day rescan does not log
+calls and texts twice. This works when one phone of that model has checked in.
+
 Android only installs an update signed with the same key. The CI debug APK is
 signed with a throwaway key per runner, so an update from a different run needs
 an uninstall first (the app's settings and checkpoints are lost; nothing on the
@@ -88,6 +93,12 @@ signed release APK. Bump `versionCode` in `apps/android/app/build.gradle.kts`
 for every release.
 
 ## Known limits
+
+- **Chat (RCS) messages are invisible to the app.** Android lets only the
+  messaging app read them. On the business phone, turn chat features off in
+  Messages → Settings → Chats, so every customer text arrives as SMS or MMS.
+  If a contact's phone keeps trying chat, use Google's "deregister your
+  number" page.
 
 - In deep Doze (phone still, screen off, unplugged for a long time) Android
   limits background network. Texts from the server may wait up to about 10

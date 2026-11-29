@@ -45,6 +45,7 @@ class PhoneService : Service() {
         Notifier.createChannels(this)
         goForeground("Connecting…")
         watch(Uri.parse("content://sms"))
+        watch(Uri.parse("content://mms"))
         watch(CallLog.Calls.CONTENT_URI)
         SyncWorker.schedulePeriodic(this)
     }

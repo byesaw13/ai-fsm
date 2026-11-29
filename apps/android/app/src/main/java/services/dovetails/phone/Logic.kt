@@ -54,6 +54,77 @@ object Logic {
         return checkpoint
     }
 
+    /** Telephony.Mms.MESSAGE_BOX_* values. */
+    const val MMS_INBOX = 1
+    const val MMS_SENT = 2
+    const val MMS_OUTBOX = 4
+
+    /** PDU m_type: a received picture text not downloaded yet (only its notice is stored). */
+    const val MMS_NOTIFICATION_IND = 130
+
+    /** Telephony.Mms.Addr TYPE values: the sender, and the people it went to. */
+    const val MMS_ADDR_FROM = 137
+    const val MMS_ADDR_TO = 151
+    const val MMS_ADDR_CC = 130
+
+    /**
+     * A picture text the phone has not finished downloading or sending is
+     * waited for this long, then passed over so the scan cannot stall.
+     */
+    const val MMS_PENDING_GRACE_MS = 60 * 60 * 1000L
+
+    data class MmsRow(val id: Long, val box: Int, val mType: Int, val dateMs: Long) {
+        val pending: Boolean get() = box == MMS_OUTBOX || (box == MMS_INBOX && mType == MMS_NOTIFICATION_IND)
+    }
+
+    data class MmsAddr(val address: String, val type: Int)
+
+    /** "in" for a received picture or group text, "out" for a sent one, null otherwise. */
+    fun mmsDirection(row: MmsRow): String? = when {
+        row.pending -> null
+        row.box == MMS_INBOX -> "in"
+        row.box == MMS_SENT -> "out"
+        else -> null
+    }
+
+    /** MMS dates are seconds; SMS and call dates are milliseconds. */
+    fun mmsDateMs(seconds: Long): Long = seconds * 1000L
+
+    /** Same rule as [nextSmsCheckpoint], for picture and group texts. */
+    fun nextMmsCheckpoint(rows: List<MmsRow>, current: Long, nowMs: Long): Long {
+        var checkpoint = current
+        for (row in rows.sortedBy { it.id }) {
+            if (row.pending && nowMs - row.dateMs < MMS_PENDING_GRACE_MS) break
+            checkpoint = maxOf(checkpoint, row.id)
+        }
+        return checkpoint
+    }
+
+    /** Who sent a received picture or group text. */
+    fun mmsSender(addrs: List<MmsAddr>): String? =
+        addrs.firstOrNull { it.type == MMS_ADDR_FROM && isPhoneNumber(it.address) }?.address
+
+    /** Everyone a sent picture or group text went to, each number once. */
+    fun mmsRecipients(addrs: List<MmsAddr>): List<String> =
+        addrs.filter { (it.type == MMS_ADDR_TO || it.type == MMS_ADDR_CC) && isPhoneNumber(it.address) }
+            .map { it.address }
+            .distinctBy { a -> a.filter { it.isDigit() }.takeLast(10) }
+
+    /**
+     * The words of a picture or group text, with its photos noted, e.g.
+     * "[Group text] Here it is [2 photos]". Null when there is nothing to keep.
+     */
+    fun mmsBody(texts: List<String>, imageCount: Int, otherMediaCount: Int, group: Boolean): String? {
+        val words = texts.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+        val notes = buildList {
+            if (imageCount == 1) add("[photo]") else if (imageCount > 1) add("[$imageCount photos]")
+            if (otherMediaCount == 1) add("[attachment]") else if (otherMediaCount > 1) add("[$otherMediaCount attachments]")
+        }
+        if (words.isEmpty() && notes.isEmpty()) return null
+        val prefix = if (group) "[Group text] " else ""
+        return (prefix + listOf(words, notes.joinToString(" ")).filter { it.isNotEmpty() }.joinToString(" ")).trim()
+    }
+
     /** Stable across rescans and app reinstalls on the same phone. */
     fun eventId(deviceId: String, kind: String, rowId: Long, dateMs: Long): String =
         "$deviceId:$kind:$rowId:$dateMs"

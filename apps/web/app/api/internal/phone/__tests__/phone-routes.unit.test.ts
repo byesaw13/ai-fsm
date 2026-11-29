@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 const m = vi.hoisted(() => ({
   getOwnerContext: vi.fn(),
   recordDeviceCheckIn: vi.fn(),
+  findDeviceIdByLabel: vi.fn(),
   pendingOutboxCount: vi.fn(),
   expireStaleOutbox: vi.fn(),
   claimOutbox: vi.fn(),
@@ -16,6 +17,7 @@ const m = vi.hoisted(() => ({
 vi.mock("@/lib/db/phone", () => ({
   getOwnerContext: m.getOwnerContext,
   recordDeviceCheckIn: m.recordDeviceCheckIn,
+  findDeviceIdByLabel: m.findDeviceIdByLabel,
   pendingOutboxCount: m.pendingOutboxCount,
   expireStaleOutbox: m.expireStaleOutbox,
   claimOutbox: m.claimOutbox,
@@ -58,6 +60,22 @@ describe("Dovetails Phone routes (TASK-260)", () => {
     expect((await calls.POST(req("calls", { calls: [] }, "wrong"))).status).toBe(401);
     expect((await texts.POST(req("texts", { texts: [] }, "wrong"))).status).toBe(401);
     expect(m.getOwnerContext).not.toHaveBeenCalled();
+  });
+
+  it("check-in GET returns the device id the server knows for this phone model", async () => {
+    const get = (q: string, key = "phone-key") =>
+      new NextRequest(`http://localhost/api/internal/phone/check-in${q}`, { headers: { "x-api-key": key } });
+    expect((await checkIn.GET(get("?label=SM-S938U", "wrong"))).status).toBe(401);
+    expect((await checkIn.GET(get(""))).status).toBe(400);
+
+    m.findDeviceIdByLabel.mockResolvedValueOnce("known-device-id");
+    const res = await checkIn.GET(get("?label=SM-S938U"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ device_id: "known-device-id" });
+    expect(m.findDeviceIdByLabel).toHaveBeenCalledWith("acct", "SM-S938U");
+
+    m.findDeviceIdByLabel.mockResolvedValueOnce(null);
+    expect(await (await checkIn.GET(get("?label=Pixel%209"))).json()).toEqual({ device_id: null });
   });
 
   it("check-in records the phone and says how many texts wait", async () => {
