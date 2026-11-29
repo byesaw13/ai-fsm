@@ -11,10 +11,17 @@ const EXPECTED = [
   "get_job_summary",
   "get_recent_payments",
   "get_daily_operations_log",
+  "get_property_history",
+  "list_visits",
+  "get_visit",
+  "search_price_book",
+  "search_materials_price_book",
+  "get_pricing_settings",
+  "get_client_communications",
 ];
 
 describe("tool registry", () => {
-  it("exposes exactly the eight v1 read-only tools", () => {
+  it("exposes exactly the fifteen read-only tools", () => {
     const names = tools.map((t) => t.name);
     expect(new Set(names)).toEqual(new Set(EXPECTED));
     expect(names.length).toBe(EXPECTED.length);

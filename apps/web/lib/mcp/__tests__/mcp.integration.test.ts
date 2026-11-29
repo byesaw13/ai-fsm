@@ -40,14 +40,21 @@ const URL_MCP = "http://localhost/api/mcp";
 const TOKEN = "mcp-integration-token-0123456789-abcdef";
 
 const EXPECTED_TOOLS = [
+  "get_client_communications",
   "get_client_summary",
   "get_daily_operations_log",
   "get_invoice_status",
   "get_job_summary",
+  "get_pricing_settings",
+  "get_property_history",
   "get_recent_payments",
+  "get_visit",
   "list_open_estimates",
   "list_unpaid_invoices",
+  "list_visits",
   "search_clients",
+  "search_materials_price_book",
+  "search_price_book",
 ];
 
 /** Route the SDK client's HTTP calls straight into the route handlers. */
@@ -95,6 +102,11 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
   const emailA = `mcp-a-${randomUUID()}@test.invalid`;
   let kimA: string;
   let kimB: string;
+  let propA: string;
+  let visitWalk: string;
+  let visitB: string;
+  let poplarA: string;
+  let poplarB: string;
   const auth = { authorization: `Bearer ${TOKEN}` };
 
   beforeAll(async () => {
@@ -121,11 +133,80 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
         [accountB],
       )
     ).rows[0].id;
+    const one = async (sql: string, params: unknown[]) => (await admin.query<{ id: string }>(sql, params)).rows[0].id;
+    propA = await one(
+      "INSERT INTO properties (account_id, client_id, address, city) VALUES ($1, $2, '12 Elm St', 'Boston') RETURNING id",
+      [accountA, kimA],
+    );
+    const jobA = await one(
+      "INSERT INTO jobs (account_id, client_id, property_id, title, created_by) VALUES ($1, $2, $3, 'Kitchen refresh', $4) RETURNING id",
+      [accountA, kimA, propA, ownerA],
+    );
+    visitWalk = await one(
+      `INSERT INTO visits (account_id, job_id, visit_type, scheduled_start, scheduled_end)
+       VALUES ($1, $2, 'sales_walkthrough', now(), now() + interval '1 hour') RETURNING id`,
+      [accountA, jobA],
+    );
+    await admin.query(
+      `INSERT INTO site_visit_assessments (visit_id, account_id, rooms, scope_notes, total_sqft)
+       VALUES ($1, $2, $3::jsonb, 'Paint all rooms', 320)`,
+      [visitWalk, accountA, JSON.stringify([{ name: "Kitchen", length_ft: 14, width_ft: 12, height_ft: 8 }])],
+    );
+    await admin.query(
+      `INSERT INTO visit_checklist_items (account_id, visit_id, section, item_key, label, disposition)
+       VALUES ($1, $2, 'safety', 'ppe', 'PPE on', 'ok')`,
+      [accountA, visitWalk],
+    );
+    await admin.query(
+      `INSERT INTO visit_media (account_id, visit_id, category, filename, original_name, mime_type, size_bytes, created_by)
+       VALUES ($1, $2, 'assessment', 'abc.jpg', 'kitchen.jpg', 'image/jpeg', 1234, $3)`,
+      [accountA, visitWalk, ownerA],
+    );
+    await admin.query(
+      `INSERT INTO communications_log (account_id, client_id, channel, direction, outcome, body_preview, created_at)
+       VALUES ($1, $2, 'sms', 'inbound', 'received', 'old text', now() - interval '2 days'),
+              ($1, $2, 'sms', 'outbound', 'sent', 'new text', now()),
+              ($3, $4, 'sms', 'outbound', 'sent', 'other account', now())`,
+      [accountA, kimA, accountB, kimB],
+    );
+    const propB = await one(
+      "INSERT INTO properties (account_id, client_id, address) VALUES ($1, $2, '99 Other Rd') RETURNING id",
+      [accountB, kimB],
+    );
+    const jobB = await one(
+      "INSERT INTO jobs (account_id, client_id, property_id, title, created_by) VALUES ($1, $2, $3, 'B job', $4) RETURNING id",
+      [accountB, kimB, propB, ownerB],
+    );
+    visitB = await one(
+      `INSERT INTO visits (account_id, job_id, visit_type, scheduled_start, scheduled_end)
+       VALUES ($1, $2, 'sales_walkthrough', now(), now() + interval '1 hour') RETURNING id`,
+      [accountB, jobB],
+    );
+    for (const [acct, name] of [[accountA, "Poplar board 1x6"], [accountB, "Poplar board B-only"]]) {
+      const id = await one(
+        "INSERT INTO materials_price_book (account_id, name, category, unit, unit_cost_cents) VALUES ($1, $2, 'lumber', 'each', 100) RETURNING id",
+        [acct, name],
+      );
+      if (acct === accountA) poplarA = id;
+      else poplarB = id;
+      for (const [day, cents] of [["2026-01-01", 1111], ["2026-03-01", 1299]]) {
+        await admin.query(
+          `INSERT INTO price_observations (account_id, variant_id, kind, observed_on, unit_price_cents, store_family, source_ref, dedupe_key)
+           VALUES ($1, $2, 'manual_check', $3, $4, 'other', 'it', $5)`,
+          [acct, id, day, cents, `${id}-${day}`],
+        );
+      }
+    }
+    await admin.query(
+      "INSERT INTO business_pricing_settings (account_id, labor_billing_cents_per_hour) VALUES ($1, 12345)",
+      [accountA],
+    );
     process.env.DOVETAILS_OS_SERVICE_TOKEN = TOKEN;
     process.env.DOVETAILS_MCP_USER_EMAIL = emailA;
   });
 
   afterAll(async () => {
+    await admin.query("DELETE FROM communications_log WHERE account_id IN ($1, $2)", [accountA, accountB]);
     await admin.query("DELETE FROM accounts WHERE id IN ($1, $2)", [accountA, accountB]);
     await admin.end();
     await getPool().end();
@@ -204,7 +285,7 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     expect((named as Exclude<typeof named, Response>).client).toBe("claude-code");
   });
 
-  it("lists the 8 read tools, each readOnlyHint: true", async () => {
+  it("lists the 15 read tools, each readOnlyHint: true", async () => {
     const client = await connect(auth);
     try {
       const { tools } = await client.listTools();
@@ -237,6 +318,85 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     } finally {
       await client.close();
     }
+  });
+
+  async function call(name: string, args: Record<string, unknown>) {
+    const client = await connect(auth);
+    try {
+      const result = await client.callTool({ name, arguments: args });
+      return { isError: !!result.isError, body: textOf(result) as any };
+    } finally {
+      await client.close();
+    }
+  }
+
+  it("get_property_history returns the property's jobs and visits, and hides other accounts", async () => {
+    const ok = await call("get_property_history", { property_id: propA });
+    expect(ok.isError).toBe(false);
+    expect(ok.body.properties[0]).toMatchObject({ id: propA, address: "12 Elm St", client_name: "Kim Alpha" });
+    expect(ok.body.properties[0].jobs.map((j: any) => j.title)).toEqual(["Kitchen refresh"]);
+    expect(ok.body.properties[0].visits.map((v: any) => v.visit_type)).toEqual(["sales_walkthrough"]);
+    const byClient = await call("get_property_history", { client_id: kimA });
+    expect(byClient.body.count).toBe(1);
+    const other = await call("get_property_history", { client_id: kimB });
+    expect(other.body.count).toBe(0);
+  });
+
+  it("list_visits filters by type and never shows another account's visits", async () => {
+    const all = await call("list_visits", { visit_type: "sales_walkthrough" });
+    expect(all.body.visits.map((v: any) => v.id)).toEqual([visitWalk]);
+    expect(all.body.visits[0]).toMatchObject({ has_assessment: true, client_name: "Kim Alpha" });
+    expect((await call("list_visits", { visit_type: "punch_list" })).body.count).toBe(0);
+  });
+
+  it("get_visit on a sales_walkthrough returns rooms with dimensions, checklist and media references", async () => {
+    const { isError, body } = await call("get_visit", { visit_id: visitWalk });
+    expect(isError).toBe(false);
+    expect(body.visit.visit_type).toBe("sales_walkthrough");
+    expect(body.assessment.rooms).toEqual([{ name: "Kitchen", length_ft: 14, width_ft: 12, height_ft: 8 }]);
+    expect(body.assessment.total_sqft).toBe(320);
+    expect(body.assessment.photo_count).toBe(1);
+    expect(body.checklist_items).toMatchObject([{ section: "safety", label: "PPE on", disposition: "ok" }]);
+    expect(body.media).toMatchObject([{ category: "assessment", filename: "abc.jpg", mime_type: "image/jpeg" }]);
+    expect(JSON.stringify(body.media)).not.toMatch(/base64|data:/);
+  });
+
+  it("get_visit on another account's visit is a not-found tool error", async () => {
+    const r = await call("get_visit", { visit_id: visitB });
+    expect(r.isError).toBe(true);
+    expect(r.body).toEqual({ error: `No visit found with id ${visitB}` });
+  });
+
+  it("search_price_book finds shared services with cents", async () => {
+    const r = await call("search_price_book", { query: "accent wall", limit: 5 });
+    expect(r.body.count).toBeGreaterThan(0);
+    expect(r.body.services[0]).toMatchObject({ code: "5001", name: "Accent wall painting" });
+    expect(typeof r.body.services[0].price_min.cents).toBe("number");
+  });
+
+  it("search_materials_price_book returns poplar with its latest observation, only for this account", async () => {
+    const r = await call("search_materials_price_book", { query: "poplar" });
+    expect(r.body.items.map((i: any) => i.id)).toEqual([poplarA]);
+    expect(r.body.items[0].latest_observation).toMatchObject({
+      unit_price: { cents: 1299 },
+      observed_on: expect.stringContaining("2026-03-01"),
+    });
+    expect(r.body.items.map((i: any) => i.id)).not.toContain(poplarB);
+  });
+
+  it("get_pricing_settings returns this account's stored rates in cents", async () => {
+    const r = await call("get_pricing_settings", {});
+    expect(r.isError).toBe(false);
+    expect(r.body.is_default).toBe(false);
+    expect(r.body.labor_billing_per_hour.cents).toBe(12345);
+  });
+
+  it("get_client_communications is newest first, and other accounts' customers are not found", async () => {
+    const r = await call("get_client_communications", { client_id: kimA });
+    expect(r.body.communications.map((c: any) => c.body_preview)).toEqual(["new text", "old text"]);
+    const other = await call("get_client_communications", { client_id: kimB });
+    expect(other.isError).toBe(true);
+    expect(other.body).toEqual({ error: `No customer found with id ${kimB}` });
   });
 
   it("RLS hides other accounts even without an account_id predicate", async () => {

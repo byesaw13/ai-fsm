@@ -120,7 +120,7 @@ BEGIN
   WHERE account_id IS NULL AND created_at < now() - interval '30 minutes';
   -- Keep the newest 49 waiting registrations, so this one makes at most 50.
   DELETE FROM public.mcp_oauth_clients
-  WHERE id IN (
+  WHERE account_id IS NULL AND id IN (
     SELECT c.id FROM public.mcp_oauth_clients c
     WHERE c.account_id IS NULL
     ORDER BY c.created_at DESC, c.id DESC

@@ -7,6 +7,13 @@ import listOpenEstimates from "./list-open-estimates";
 import getJobSummary from "./get-job-summary";
 import getRecentPayments from "./get-recent-payments";
 import getDailyOperationsLog from "./get-daily-operations-log";
+import getPropertyHistory from "./get-property-history";
+import listVisits from "./list-visits";
+import getVisit from "./get-visit";
+import searchPriceBook from "./search-price-book";
+import searchMaterialsPriceBook from "./search-materials-price-book";
+import getPricingSettings from "./get-pricing-settings";
+import getClientCommunications from "./get-client-communications";
 
 /** All read-only tools exposed by the server, in a stable order. */
 export const tools: ToolModule[] = [
@@ -18,6 +25,13 @@ export const tools: ToolModule[] = [
   getJobSummary,
   getRecentPayments,
   getDailyOperationsLog,
+  getPropertyHistory,
+  listVisits,
+  getVisit,
+  searchPriceBook,
+  searchMaterialsPriceBook,
+  getPricingSettings,
+  getClientCommunications,
 ];
 
 export type { ToolModule };
