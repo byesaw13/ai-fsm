@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
@@ -25,6 +26,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.URLEncoder
 import java.text.DateFormat
 import java.util.Date
 
@@ -142,9 +144,26 @@ class MainActivity : Activity() {
         prefs.apiKey = key.text.toString().trim()
         prefs.subscriptionId = simIds.getOrElse(sim.selectedItemPosition) { -1 }
         url.setText(normalized)
-        PhoneService.start(this)
-        SyncWorker.schedulePeriodic(this)
-        syncNow()
+        status.text = "Connecting…"
+        ui.launch {
+            // After a reinstall, pick up the id the server knew this phone by, so the
+            // 7-day rescan matches what was logged before instead of logging it twice.
+            if (prefs.neverScanned) withContext(Dispatchers.IO) { adoptKnownDeviceId() }
+            PhoneService.start(this@MainActivity)
+            SyncWorker.schedulePeriodic(this@MainActivity)
+            syncNow()
+        }
+    }
+
+    private fun adoptKnownDeviceId() {
+        try {
+            val label = URLEncoder.encode(Build.MODEL, "UTF-8")
+            val res = Api(prefs).get("/api/internal/phone/check-in?label=$label")
+            val known = res.json?.optString("device_id")?.takeIf { res.ok && it.isNotBlank() && it != "null" }
+            if (known != null) prefs.adoptDeviceId(known)
+        } catch (_: Exception) {
+            // No server yet: keep the new id. Worst case is a repeat of the 7-day history.
+        }
     }
 
     private fun syncNow() {

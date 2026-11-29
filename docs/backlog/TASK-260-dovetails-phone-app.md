@@ -68,6 +68,21 @@ Scope:
   - The customer page timeline names calls: "Missed call", "Voicemail",
     "Customer called (4 min)", "You called (2 min)", "You called — no answer".
 
+- Fix 2026-11-29 (owner report: texts from a customer never arrived). The app
+  read plain SMS only, so picture texts, group texts and long texts the
+  carrier sends as MMS never reached the FSM (the SMS Gateway app missed them
+  too). The app now also reads `content://mms`: words from text parts, photos
+  noted as "[photo]", group texts marked "[Group text]", sent ones logged per
+  recipient. The first scan after the update reaches back 7 days.
+  Chat (RCS) messages cannot be read by any app but the messaging app; the
+  owner turns chat features off on the business line so they arrive as SMS or
+  MMS.
+- Reinstall without duplicates: every event id carries the app's device id,
+  which a reinstall used to replace, so the 7-day rescan logged calls and texts
+  a second time. On first setup the app now asks the server
+  (`GET /api/internal/phone/check-in?label=<model>`) for the id it knew this
+  phone by and reuses it, so the rescan matches what is already logged.
+
 Out of scope:
 - Call recording or transcription.
 - Replacing the web app on the phone. The installed web app stays the place to
@@ -91,6 +106,10 @@ Acceptance Criteria:
       back" until we call or text them.
 - [x] Unit tests for the server routes and the app's pure logic.
 - [x] The APK builds (`./gradlew assembleDebug`).
+- [x] Picture, group and long (MMS) texts are read and uploaded like SMS;
+      a reinstalled app reuses the server's device id (JVM and route tests).
+- [ ] On the owner's phone: a picture text from a customer shows on that
+      customer's page as "... [photo]".
 - [ ] On the owner's phone: install, pair, grant permissions; an on-the-way
       text sends; a test call and a test text from a customer number show on
       that customer's page; a missed call shows in Call back.

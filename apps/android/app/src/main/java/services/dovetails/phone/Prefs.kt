@@ -27,10 +27,34 @@ class Prefs(context: Context) {
             p.edit().putString("device_id", it).apply()
         }
 
+    /** True until the first scan: nothing read yet, so the device id can still change safely. */
+    val neverScanned: Boolean
+        get() = smsCheckpoint < 0 && mmsCheckpoint < 0 && callCheckpoint < 0
+
+    /** Reuse the id the server knew this phone by before a reinstall. Only before the first scan. */
+    fun adoptDeviceId(id: String) {
+        if (neverScanned && id.isNotBlank()) p.edit().putString("device_id", id).commit()
+    }
+
     /** Highest SMS provider _id handled. -1 = never scanned. */
     var smsCheckpoint: Long
         get() = p.getLong("sms_checkpoint", -1)
         set(v) = p.edit().putLong("sms_checkpoint", v).apply()
+
+    /** Highest MMS provider _id handled (picture and group texts). -1 = never scanned. */
+    var mmsCheckpoint: Long
+        get() = p.getLong("mms_checkpoint", -1)
+        set(v) = p.edit().putLong("mms_checkpoint", v).apply()
+
+    /** MMS rows not final yet (drafts, sending, downloading) → when first seen. Looked at again each scan. */
+    var mmsRevisit: Map<Long, Long>
+        get() = (p.getString("mms_revisit", "") ?: "").split(',').mapNotNull { pair ->
+            val (id, seen) = pair.split(':').takeIf { it.size == 2 } ?: return@mapNotNull null
+            val i = id.toLongOrNull() ?: return@mapNotNull null
+            val t = seen.toLongOrNull() ?: return@mapNotNull null
+            i to t
+        }.toMap()
+        set(v) = p.edit().putString("mms_revisit", v.entries.joinToString(",") { "${it.key}:${it.value}" }).apply()
 
     /** Highest call log _id handled. -1 = never scanned. */
     var callCheckpoint: Long

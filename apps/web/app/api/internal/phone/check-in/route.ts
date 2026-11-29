@@ -6,7 +6,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { logger } from "@/lib/logger";
-import { getOwnerContext, pendingOutboxCount, recordDeviceCheckIn } from "@/lib/db/phone";
+import {
+  findDeviceIdByLabel,
+  getOwnerContext,
+  pendingOutboxCount,
+  recordDeviceCheckIn,
+} from "@/lib/db/phone";
 import { phoneAppAuthorized } from "@/lib/phone-app/ingest";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +22,28 @@ const bodySchema = z.object({
   app_version: z.string().max(40).optional().nullable(),
   status: z.record(z.string(), z.unknown()).optional(),
 });
+
+/**
+ * GET /api/internal/phone/check-in?label=<phone model> — on first setup the app
+ * asks whether the server already knows this phone, and reuses its device id
+ * (see findDeviceIdByLabel). Returns { device_id: string | null }.
+ */
+export async function GET(req: NextRequest) {
+  if (!phoneAppAuthorized(req)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const label = req.nextUrl.searchParams.get("label")?.trim() ?? "";
+  if (!label || label.length > 100) {
+    return NextResponse.json({ error: "Validation failed" }, { status: 400 });
+  }
+  try {
+    const { accountId } = await getOwnerContext();
+    return NextResponse.json({ device_id: await findDeviceIdByLabel(accountId, label) });
+  } catch (err) {
+    logger.error("phone device lookup failed", err as Error);
+    return NextResponse.json({ error: "Lookup failed" }, { status: 500 });
+  }
+}
 
 export async function POST(req: NextRequest) {
   if (!phoneAppAuthorized(req)) {

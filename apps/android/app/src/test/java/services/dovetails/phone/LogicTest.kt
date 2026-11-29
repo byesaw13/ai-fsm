@@ -95,4 +95,76 @@ class LogicTest {
         assertEquals("sent", s.outcome)
         assertEquals("failed", Logic.SendState(2).withPart(true).withPart(false).outcome)
     }
+
+    // Picture and group texts (MMS)
+
+    @Test
+    fun mmsReceivedAndSentAreUploadedButNotPendingOnes() {
+        assertEquals("in", Logic.mmsDirection(Logic.MmsRow(1, Logic.MMS_INBOX, 132, now)))
+        assertEquals("out", Logic.mmsDirection(Logic.MmsRow(2, Logic.MMS_SENT, 128, now)))
+        assertNull(Logic.mmsDirection(Logic.MmsRow(3, Logic.MMS_INBOX, Logic.MMS_NOTIFICATION_IND, now)))
+        assertNull(Logic.mmsDirection(Logic.MmsRow(4, Logic.MMS_OUTBOX, 128, now)))
+        assertNull(Logic.mmsDirection(Logic.MmsRow(5, Logic.MMS_DRAFTS, 128, now)))
+    }
+
+    @Test
+    fun mmsDatesAreSeconds() {
+        assertEquals(1_800_000_000_000L, Logic.mmsDateMs(1_800_000_000L))
+    }
+
+    @Test
+    fun mmsDraftsAndDownloadsAreRevisitedNotSkippedAndDoNotHoldBackLaterTexts() {
+        val rows = listOf(
+            Logic.MmsRow(11, Logic.MMS_INBOX, 132, now),
+            Logic.MmsRow(12, Logic.MMS_DRAFTS, 128, now),
+            Logic.MmsRow(13, Logic.MMS_INBOX, Logic.MMS_NOTIFICATION_IND, now),
+            Logic.MmsRow(14, Logic.MMS_INBOX, 132, now),
+        )
+        val plan = Logic.planMms(rows, emptyMap(), 10, now)
+        assertEquals(listOf(11L, 14L), plan.upload.map { it.id })
+        assertEquals(mapOf(12L to now, 13L to now), plan.revisit)
+        assertEquals(14, plan.checkpoint)
+    }
+
+    @Test
+    fun mmsDraftThatIsSentLaterUnderTheSameIdIsUploaded() {
+        val later = now + 60_000
+        val plan = Logic.planMms(listOf(Logic.MmsRow(12, Logic.MMS_SENT, 128, later)), mapOf(12L to now), 14, later)
+        assertEquals(listOf(12L), plan.upload.map { it.id })
+        assertTrue(plan.revisit.isEmpty())
+        assertEquals(14, plan.checkpoint) // never moves back
+    }
+
+    @Test
+    fun mmsRevisitGivesUpAfterADayAndDropsDeletedDrafts() {
+        val late = now + Logic.MMS_REVISIT_MS + 1
+        val stale = Logic.planMms(listOf(Logic.MmsRow(12, Logic.MMS_DRAFTS, 128, now)), mapOf(12L to now), 14, late)
+        assertTrue(stale.revisit.isEmpty())
+        val deleted = Logic.planMms(emptyList(), mapOf(12L to now), 14, now + 1000)
+        assertTrue(deleted.revisit.isEmpty())
+        assertEquals(14, deleted.checkpoint)
+    }
+
+    @Test
+    fun mmsSenderAndRecipientsComeFromTheAddressTypes() {
+        val addrs = listOf(
+            Logic.MmsAddr("+16035550199", Logic.MMS_ADDR_FROM),
+            Logic.MmsAddr("+16035550100", Logic.MMS_ADDR_TO),
+            Logic.MmsAddr("insert-address-token", Logic.MMS_ADDR_TO),
+            Logic.MmsAddr("(603) 555-0101", Logic.MMS_ADDR_CC),
+            Logic.MmsAddr("6035550100", Logic.MMS_ADDR_TO), // same number again, other format
+        )
+        assertEquals("+16035550199", Logic.mmsSender(addrs))
+        assertEquals(listOf("+16035550100", "(603) 555-0101"), Logic.mmsRecipients(addrs))
+        assertNull(Logic.mmsSender(listOf(Logic.MmsAddr("insert-address-token", Logic.MMS_ADDR_FROM))))
+    }
+
+    @Test
+    fun mmsBodyKeepsTheWordsAndNotesPhotos() {
+        assertEquals("Here is the leak [photo]", Logic.mmsBody(listOf("Here is the leak"), 1, 0, false))
+        assertEquals("[2 photos]", Logic.mmsBody(emptyList(), 2, 0, false))
+        assertEquals("[Group text] See you at 3", Logic.mmsBody(listOf(" See you at 3 "), 0, 0, true))
+        assertEquals("Line one\nLine two [attachment]", Logic.mmsBody(listOf("Line one", "Line two"), 0, 1, false))
+        assertNull(Logic.mmsBody(listOf("  "), 0, 0, false))
+    }
 }
