@@ -75,4 +75,16 @@ describe("security headers middleware", () => {
       expect(res.headers.get("x-middleware-next")).toBe("1");
     },
   );
+
+  // The consent page sets its own CSP: form-action must name the app's
+  // redirect origin, which the global `form-action 'self'` would block.
+  it("leaves CSP and Referrer-Policy on /api/oauth/authorize to the route", () => {
+    const res = middleware(makeRequest("/api/oauth/authorize"));
+    expect(res.headers.get("Content-Security-Policy")).toBeNull();
+    expect(res.headers.get("Referrer-Policy")).toBeNull();
+    expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(middleware(makeRequest("/api/oauth/token")).headers.get("Content-Security-Policy")).toContain(
+      "form-action 'self'",
+    );
+  });
 });

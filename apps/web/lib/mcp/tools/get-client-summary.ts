@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Executor, Session, ToolModule } from "./types";
+import { ToolUserError, type Executor, type Session, type ToolModule } from "./types";
 import { money, READ_ONLY } from "./shared";
 
 const inputShape = {
@@ -32,7 +32,7 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
   );
   const client = clientRows[0];
   if (!client) {
-    throw new Error(`No customer found with id ${client_id}`);
+    throw new ToolUserError(`No customer found with id ${client_id}`);
   }
 
   const [{ rows: propRows }, { rows: jobRows }, { rows: estRows }, { rows: invRows }, { rows: payRows }] =

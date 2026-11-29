@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Executor, Session, ToolModule } from "./types";
+import { ToolUserError, type Executor, type Session, type ToolModule } from "./types";
 import { money, READ_ONLY } from "./shared";
 
 const inputShape = {
@@ -56,7 +56,7 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
   );
   const job = jobRows[0];
   if (!job) {
-    throw new Error(`No job found with id ${job_id}`);
+    throw new ToolUserError(`No job found with id ${job_id}`);
   }
 
   const [{ rows: visits }, { rows: estimates }, { rows: invoices }] = await Promise.all([

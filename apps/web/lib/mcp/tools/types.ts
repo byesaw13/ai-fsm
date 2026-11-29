@@ -30,3 +30,9 @@ export interface ToolModule {
   annotations: ToolAnnotations;
   run(exec: Executor, ctx: Session, input: unknown): Promise<unknown>;
 }
+
+/**
+ * An error the caller may see verbatim (e.g. not found). Any other error is
+ * reported as "Internal error (traceId …)" and logged server-side only.
+ */
+export class ToolUserError extends Error {}

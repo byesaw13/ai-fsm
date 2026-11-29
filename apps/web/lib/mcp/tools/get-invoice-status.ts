@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Executor, Session, ToolModule } from "./types";
+import { ToolUserError, type Executor, type Session, type ToolModule } from "./types";
 import { money, READ_ONLY } from "./shared";
 
 const inputShape = {
@@ -44,7 +44,7 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
 
   const inv = rows[0];
   if (!inv) {
-    throw new Error(`No invoice found for ${invoice_id ?? invoice_number}`);
+    throw new ToolUserError(`No invoice found for ${invoice_id ?? invoice_number}`);
   }
 
   const balanceCents = inv.total_cents - inv.paid_cents;

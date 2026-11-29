@@ -22,17 +22,8 @@ function tokensMatch(presented: string, expected: string): boolean {
   return timingSafeEqual(sha256(presented), sha256(expected));
 }
 
-/**
- * Resolve a DovetailsOS / MCP service-token request to the owner session.
- * Returns null unless `Authorization: Bearer <DOVETAILS_OS_SERVICE_TOKEN>`
- * matches (an unset, empty, or under-32-character env var disables the login)
- * and any `x-mcp-client` header is a short lowercase slug. Throws only when
- * the token is valid but the owner is misconfigured.
- */
-export async function resolveServiceSession(
-  req: Request,
-  traceId: string,
-): Promise<AuthSession | null> {
+/** The configured service token, or null when the service login is disabled. */
+function configuredToken(): string | null {
   const expected = (process.env.DOVETAILS_OS_SERVICE_TOKEN ?? "").trim();
   if (!expected) return null;
   if (expected.length < MIN_TOKEN_LENGTH) {
@@ -44,6 +35,32 @@ export async function resolveServiceSession(
     }
     return null;
   }
+  return expected;
+}
+
+/**
+ * True when `presented` is the service token. /api/mcp uses it so the service
+ * secret is never handed to the OAuth verifier, even when its x-mcp-client
+ * header is invalid.
+ */
+export function isServiceToken(presented: string): boolean {
+  const expected = configuredToken();
+  return !!expected && tokensMatch(presented, expected);
+}
+
+/**
+ * Resolve a DovetailsOS / MCP service-token request to the owner session.
+ * Returns null unless `Authorization: Bearer <DOVETAILS_OS_SERVICE_TOKEN>`
+ * matches (an unset, empty, or under-32-character env var disables the login)
+ * and any `x-mcp-client` header is a short lowercase slug. Throws only when
+ * the token is valid but the owner is misconfigured.
+ */
+export async function resolveServiceSession(
+  req: Request,
+  traceId: string,
+): Promise<AuthSession | null> {
+  const expected = configuredToken();
+  if (!expected) return null;
 
   const header = req.headers.get("authorization") ?? "";
   const match = /^Bearer (.+)$/i.exec(header);

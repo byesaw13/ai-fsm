@@ -1,7 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { withDbSession } from "../db";
 import { logger } from "../logger";
-import type { Executor, Session } from "./tools/types";
+import { ZodError } from "zod";
+import { ToolUserError, type Executor, type Session } from "./tools/types";
 import { tools } from "./tools";
 
 /**
@@ -25,8 +26,21 @@ export async function withReadOnlySession<T>(
 }
 
 /**
+ * What a tool error tells the caller: a ToolUserError or bad arguments
+ * verbatim, anything else only a trace id (details stay in the server log).
+ */
+export function toolErrorMessage(err: unknown, traceId: string): string {
+  if (err instanceof ToolUserError) return err.message;
+  if (err instanceof ZodError) {
+    return `Invalid arguments: ${err.issues.map((i) => i.message).join("; ")}`;
+  }
+  return `Internal error (traceId ${traceId})`;
+}
+
+/**
  * An MCP server bound to one authenticated owner session, with every tool in
- * `tools/index.ts`. Tool errors come back as `isError` results, not crashes.
+ * `tools/index.ts`. Tool errors come back as `isError` results, not crashes, and never leak
+ * internals (see toolErrorMessage).
  */
 export function createMcpServer(session: Session): McpServer {
   const server = new McpServer({ name: "dovetails-fsm", version: "0.1.0" });
@@ -44,8 +58,10 @@ export function createMcpServer(session: Session): McpServer {
           const result = await withReadOnlySession(session, (exec) => tool.run(exec, session, args));
           return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
         } catch (err) {
-          logger.error("mcp tool failed", err, { tool: tool.name, client: session.client, traceId: session.traceId });
-          const message = err instanceof Error ? err.message : String(err);
+          const message = toolErrorMessage(err, session.traceId);
+          if (!(err instanceof ToolUserError)) {
+            logger.error("mcp tool failed", err, { tool: tool.name, client: session.client, traceId: session.traceId });
+          }
           return {
             content: [{ type: "text" as const, text: JSON.stringify({ error: message }) }],
             isError: true,

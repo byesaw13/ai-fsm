@@ -17,13 +17,15 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 vi.mock("../../env", () => ({
   getEnv: () => ({ DATABASE_URL: process.env.TEST_RUNTIME_DATABASE_URL }),
 }));
-// Task 4 replaces this with the real OAuth verifier; until then the double
-// rejects every token, standing in for a revoked one.
+// The real OAuth verifier is covered in oauth.integration.test.ts; here a
+// double rejects every token (standing in for a revoked one) unless a test
+// makes it return a session.
 const { verifyAccessToken } = vi.hoisted(() => ({
-  verifyAccessToken: vi.fn(async (_token: string, _traceId: string) => null),
+  verifyAccessToken: vi.fn(async (_token: string, _traceId: string): Promise<AuthSession | null> => null),
 }));
 vi.mock("../access-token", () => ({ verifyAccessToken }));
 
+import type { AuthSession } from "../../auth/middleware";
 import { DELETE, GET, POST } from "../../../app/api/mcp/route";
 import { getPool } from "../../db";
 import { authenticateMcp } from "../auth";
@@ -153,6 +155,39 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     const res = await POST(rpc({ authorization: "Bearer revoked-oauth-access-token" }));
     expect(res.status).toBe(401);
     expect(verifyAccessToken).toHaveBeenCalledWith("revoked-oauth-access-token", expect.any(String));
+  });
+
+  it("rejects a verified session with role tech (401)", async () => {
+    verifyAccessToken.mockResolvedValueOnce({
+      userId: ownerA, accountId: accountA, role: "tech", traceId: randomUUID(), client: "claude",
+    });
+    expect((await POST(rpc({ authorization: "Bearer oauth-token-for-a-tech" }))).status).toBe(401);
+  });
+
+  it("rejects a verified session with no client name (401)", async () => {
+    verifyAccessToken.mockResolvedValueOnce({
+      userId: ownerA, accountId: accountA, role: "owner", traceId: randomUUID(),
+    });
+    expect((await POST(rpc({ authorization: "Bearer oauth-token-without-client" }))).status).toBe(401);
+  });
+
+  it("service token with an invalid x-mcp-client: 401, and the secret never reaches the OAuth verifier", async () => {
+    verifyAccessToken.mockClear();
+    const res = await POST(rpc({ ...auth, "x-mcp-client": "Not A Slug!" }));
+    expect(res.status).toBe(401);
+    expect(verifyAccessToken).not.toHaveBeenCalled();
+  });
+
+  it("service token with a misconfigured owner: 503 SERVICE_AUTH_MISCONFIGURED", async () => {
+    const saved = process.env.DOVETAILS_MCP_USER_EMAIL;
+    process.env.DOVETAILS_MCP_USER_EMAIL = `nobody-${randomUUID()}@test.invalid`;
+    try {
+      const res = await POST(rpc(auth));
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ error: { code: "SERVICE_AUTH_MISCONFIGURED" } });
+    } finally {
+      process.env.DOVETAILS_MCP_USER_EMAIL = saved;
+    }
   });
 
   it("accepts the service token and defaults the client to dovetails-os", async () => {

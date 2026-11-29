@@ -12,11 +12,29 @@ const OFFICE_ROOT = "/app";
 const FIELD_ROOT = "/app/my-work";
 export const CAPTURE_PATH = "/app/capture";
 
-/** Open-redirect allowlist: honor `next` only when it is exactly /app/capture. */
+/** MCP connector sign-in (TASK-261): login hands back to the consent page. */
+const OAUTH_AUTHORIZE_PATH = "/api/oauth/authorize";
+
+/**
+ * Open-redirect allowlist: honor `next` only when it is exactly /app/capture,
+ * or the same-origin OAuth authorize path with its query (re-parsed against a
+ * dummy origin, so `//host`, `/\\host` and absolute URLs never pass).
+ */
 export function allowlistedPostLoginNext(
   next: string | null | undefined,
 ): string | null {
-  return next === CAPTURE_PATH ? CAPTURE_PATH : null;
+  if (next === CAPTURE_PATH) return CAPTURE_PATH;
+  if (typeof next === "string" && next.startsWith(`${OAUTH_AUTHORIZE_PATH}?`)) {
+    try {
+      const url = new URL(next, "http://same-origin.invalid");
+      if (url.origin === "http://same-origin.invalid" && url.pathname === OAUTH_AUTHORIZE_PATH) {
+        return `${url.pathname}${url.search}`;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 export function loginRedirectForPath(pathname: string | null | undefined): string {

@@ -61,6 +61,31 @@ const schema = z.object({
   VAPID_PUBLIC_KEY: z.string().optional(),
   VAPID_PRIVATE_KEY: z.string().optional(),
   VAPID_SUBJECT: z.string().optional(),
+  /**
+   * Public origin of this app as connector apps reach it (e.g. the Cloudflare
+   * Tunnel hostname), with no path: https://fsm.example.com. Used for the MCP
+   * OAuth issuer, endpoints and resource URLs, never request headers. Unset in
+   * production = MCP OAuth is off (connector sign-in answers 503).
+   */
+  MCP_PUBLIC_BASE_URL: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z
+      .string()
+      .url()
+      .refine((v) => {
+        const u = new URL(v);
+        return (
+          (u.protocol === "https:" || u.protocol === "http:") &&
+          (u.pathname === "/" || u.pathname === "") &&
+          !u.search &&
+          !u.hash &&
+          !u.username &&
+          !u.password
+        );
+      }, "MCP_PUBLIC_BASE_URL must be an http(s) origin with no path, e.g. https://fsm.example.com")
+      .transform((v) => new URL(v).origin)
+      .optional(),
+  ),
 });
 
 let cachedEnv: ReturnType<typeof schema.parse> | null = null;
