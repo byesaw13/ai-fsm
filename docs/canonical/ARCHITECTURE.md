@@ -11,7 +11,7 @@ Dovetails FSM is a pnpm monorepo with a Next.js web app, shared domain package, 
 | Web app | `apps/web` | Owner/admin/tech UI and API routes. |
 | Worker | `services/worker` | Background notification, queue, and automation processing. |
 | Phone app | `apps/android` | Sideloaded Kotlin app on the business Android phone. Sends queued service texts, uploads customer texts and call records to `/api/internal/phone/*`. Not a pnpm workspace; built with Gradle. |
-| DovetailsOS endpoint | `apps/web/app/api/mcp`, `apps/web/lib/mcp` | MCP (streamable HTTP) front desk for DovetailsOS and the owner's Claude and ChatGPT apps (Phase 5, TASK-261). Read tools on live data, a pricing tool backed by the pricing engine, an events feed, and write tools that call `/api/v1/*`. |
+| DovetailsOS endpoint | `apps/web/app/api/mcp`, `apps/web/lib/mcp` | Planned, not yet built (Phase 5, TASK-261): MCP (streamable HTTP) front desk for DovetailsOS and the owner's Claude and ChatGPT apps. Read tools on live data, a pricing tool backed by the pricing engine, an events feed, and write tools that call `/api/v1/*`. |
 | Domain package | `packages/domain` | Shared schemas, constants, status labels, and Dovetails-specific domain helpers. |
 | Database migrations | `db/migrations` | SQL schema, policies, and additive migrations. |
 | Infrastructure | `infra` | Local, production, and garonhome Docker Compose profiles. |
@@ -24,7 +24,7 @@ The canonical product model is defined in `docs/canonical/DOMAIN_MODEL.md`. Tech
 
 ## DovetailsOS Endpoint
 
-`/api/mcp` is a route inside the web app, reached through the existing Cloudflare Tunnel. It is the only way DovetailsOS and AI apps touch Dovetails FSM data; no outside system reads or writes its database directly.
+Planned (TASK-261, not yet built). `/api/mcp` will be a route inside the web app, reached through the existing Cloudflare Tunnel. Once live it will be the only way DovetailsOS and AI apps touch Dovetails FSM data, and no outside system will read or write its database directly. Until cutover DovetailsOS still reads a nightly copy; that mirror is retired after cutover.
 
 - **Sign-in:** no unauthenticated tool. The endpoint accepts only an OAuth access token issued by Dovetails FSM (for Claude and ChatGPT connectors; the owner can revoke each connected app) or `Authorization: Bearer $DOVETAILS_OS_SERVICE_TOKEN` (DovetailsOS). The cookie-login redirect does not apply to `/api/mcp`, `/.well-known/*`, or `/api/oauth/*`; each handler authenticates itself.
 - **Identity:** every caller acts as the owner user, resolved from `DOVETAILS_MCP_USER_EMAIL`. A `tech` role is rejected.

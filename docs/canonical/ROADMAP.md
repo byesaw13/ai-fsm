@@ -118,6 +118,7 @@ Location capture, visit candidates, day map, hybrid tracking are **shipped infra
 
 Owner direction 2026-11-29. DovetailsOS is the decision brain; Dovetails FSM is the record and the screens and stays permanent (`docs/canonical/PRODUCT_VISION.md`). Phase 5 builds the one safe front desk between them. Design: `docs/specs/2026-11-29-connect-ai-fsm-design.md` in the DovetailsOS repo. Task: TASK-261.
 
+- **Scope-freeze exception (owner 2026-11-29, approved with the design and plan).** Phase 5 adds routes (`/api/mcp`, `/.well-known/*`, `/api/oauth/*`, a consent page, Settings, Connected apps) and three tables (`mcp_oauth_clients`, `mcp_oauth_codes`, `mcp_oauth_tokens`) while Phases 1 to 3 are active.
 - `/api/mcp` (streamable HTTP) through the existing Cloudflare Tunnel, signed in by OAuth (Claude and ChatGPT connectors) or a service token (DovetailsOS), always acting as the owner. See `docs/canonical/ARCHITECTURE.md`.
 - Read tools on live data, a `price_estimate` tool backed by the pricing engine, and an `events_since` feed.
 - Write tools (draft estimate, estimate lines, owner adjustment with reason, book a visit, pricing setting, price-book item, note) that call `/api/v1` handlers, so the audit log applies. DovetailsOS calls them only for actions the owner approved.

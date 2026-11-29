@@ -7,7 +7,7 @@ Epic:
 EPIC-005 Platform & Delivery
 
 Phase:
-Phase 5 — DovetailsOS connection (ROADMAP, owner direction 2026-11-29)
+Phase 5 (scope-freeze exception, owner 2026-11-29) — DovetailsOS connection (ROADMAP)
 
 Severity:
 Medium. DovetailsOS (the decision brain) and the owner's Claude and ChatGPT
