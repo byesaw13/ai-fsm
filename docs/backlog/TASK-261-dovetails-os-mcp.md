@@ -31,8 +31,8 @@ Scope (steps, each a commit on `feat/dovetails-os-mcp`; runbook Track K):
    `Authorization: Bearer $DOVETAILS_OS_SERVICE_TOKEN` (timing-safe; empty
    env var never matches) and acts as the owner from
    `DOVETAILS_MCP_USER_EMAIL`; role `tech` is rejected. `requireAuth` tries
-   cookies first, then the token. `x-mcp-client` sets the trace id to
-   `mcp:<client>:<uuid>`.
+   cookies first, then the token. `x-mcp-client` (`[a-z0-9-]{1,32}`) sets
+   `session.client`, written to `audit_log.client`; `trace_id` stays a uuid.
 2. `/api/mcp` (streamable HTTP) with the 8 read tools restored from
    `0e17058a^` (search clients, client summary, job summary, open estimates,
    unpaid invoices, invoice status, recent payments, daily operations log),
@@ -74,7 +74,7 @@ Acceptance Criteria:
 - [ ] A `tech` user cannot authorize an OAuth client or act as the MCP owner.
 - [ ] Reads are scoped by row-level security to the owner's account.
 - [ ] Every write tool changes data only through its `/api/v1` route; its
-      audit row has `trace_id` starting `mcp:<client>:`; a route error comes
+      audit row has `client = <name>` and a uuid `trace_id`; a route error comes
       back as the tool error with zero rows changed.
 - [ ] A test fails if any write tool's path matches
       `/send|sms|email|portal|outbox/`.

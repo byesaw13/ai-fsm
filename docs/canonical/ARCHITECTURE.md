@@ -29,7 +29,7 @@ Planned (TASK-261, not yet built). `/api/mcp` will be a route inside the web app
 - **Sign-in:** no unauthenticated tool. The endpoint accepts only an OAuth access token issued by Dovetails FSM (for Claude and ChatGPT connectors; the owner can revoke each connected app) or `Authorization: Bearer $DOVETAILS_OS_SERVICE_TOKEN` (DovetailsOS). The cookie-login redirect does not apply to `/api/mcp`, `/.well-known/*`, or `/api/oauth/*`; each handler authenticates itself.
 - **Identity:** every caller acts as the owner user, resolved from `DOVETAILS_MCP_USER_EMAIL`. A `tech` role is rejected.
 - **Reads** run inside the database session for that user, so row-level security applies.
-- **Writes** go through `/api/v1/*` handlers, never SQL on business tables, so validation, pricing, and `appendAuditLog` apply. Each audit row carries `trace_id = "mcp:<client>:<uuid>"`.
+- **Writes** go through `/api/v1/*` handlers, never SQL on business tables, so validation, pricing, and `appendAuditLog` apply. Each audit row carries `client = <name>` (`dovetails-os` or the OAuth client's name); `trace_id` stays a plain uuid.
 - **No tool sends to a customer** (text, email, estimate, or portal link).
 - **Marking:** write tools carry `destructiveHint: true` so connector apps ask before calling; read tools carry `readOnlyHint: true`.
 - **Money** comes only from the pricing engine. Owner adjustments carry a reason and the owner as source.

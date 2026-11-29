@@ -10,6 +10,8 @@ export interface AuthSession {
   accountId: string;
   role: Role;
   traceId: string;
+  /** MCP/service client name (x-mcp-client); recorded as audit_log.client. */
+  client?: string;
 }
 
 /**
@@ -26,10 +28,31 @@ export async function requireAuth(
   | { success: false; response: NextResponse }
 > {
   const traceId = getTraceId(request);
-  const cookieSession = await getSession();
-  // Service-token sessions carry their own mcp:<client>:<uuid> traceId.
-  const session: (Omit<AuthSession, "traceId"> & { traceId?: string }) | null =
-    cookieSession ?? (await resolveServiceSession(request, traceId));
+  let session: Omit<AuthSession, "traceId"> | null = await getSession();
+  if (!session) {
+    try {
+      session = await resolveServiceSession(request, traceId);
+    } catch (error) {
+      // Valid token but the owner is misconfigured. Detail stays in the log.
+      console.error(
+        "service auth misconfigured:",
+        error instanceof Error ? error.message : "unknown error",
+      );
+      return {
+        success: false,
+        response: NextResponse.json(
+          {
+            error: {
+              code: "SERVICE_AUTH_MISCONFIGURED",
+              message: "Service authentication is misconfigured",
+              traceId,
+            },
+          },
+          { status: 503 },
+        ),
+      };
+    }
+  }
 
   if (!session) {
     const response = NextResponse.json(
@@ -45,7 +68,7 @@ export async function requireAuth(
     return { success: false, response };
   }
 
-  return { success: true, session: { ...session, traceId: session.traceId ?? traceId } };
+  return { success: true, session: { ...session, traceId } };
 }
 
 /**

@@ -482,8 +482,8 @@ additive endpoint). One step at a time:
   `.env`, deploying, and the tunnel hostname. Record the steps here.
 
 Rules for every step: no tool writes SQL to business tables, no tool sends
-anything to a customer, write tools are `destructiveHint: true` and carry
-`trace_id` `mcp:<client>:<uuid>`.
+anything to a customer, write tools are `destructiveHint: true` and record
+`audit_log.client` (`trace_id` stays a uuid).
 
 ### Track J: second audit fixes (G10)
 

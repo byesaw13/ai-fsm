@@ -1,22 +1,23 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-vi.mock('../../db', () => ({ queryOne: vi.fn() }))
+vi.mock('../../db', () => ({ query: vi.fn() }))
 
 import { resolveServiceSession } from '../service-token'
-import { queryOne } from '../../db'
+import { query } from '../../db'
 
-const mockQueryOne = vi.mocked(queryOne)
+const mockQuery = vi.mocked(query)
+const TOKEN = 'secret-token-0123456789-0123456789-abcd'
 const OWNER = { id: 'u-1', account_id: 'a-1', role: 'owner' }
 
-function req(headers: Record<string, string> = { authorization: 'Bearer secret-token' }) {
+function req(headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` }) {
   return new Request('http://localhost/api/v1/test', { headers })
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
-  process.env.DOVETAILS_OS_SERVICE_TOKEN = 'secret-token'
+  process.env.DOVETAILS_OS_SERVICE_TOKEN = TOKEN
   process.env.DOVETAILS_MCP_USER_EMAIL = 'owner@example.com'
-  mockQueryOne.mockResolvedValue(OWNER)
+  mockQuery.mockResolvedValue([OWNER])
 })
 afterEach(() => {
   delete process.env.DOVETAILS_OS_SERVICE_TOKEN
@@ -31,8 +32,8 @@ describe('resolveServiceSession', () => {
 
   it('returns null for a wrong token (including different length)', async () => {
     expect(await resolveServiceSession(req({ authorization: 'Bearer nope' }), 't')).toBeNull()
-    expect(await resolveServiceSession(req({ authorization: 'Bearer secret-tokeX' }), 't')).toBeNull()
-    expect(mockQueryOne).not.toHaveBeenCalled()
+    expect(await resolveServiceSession(req({ authorization: 'Bearer secret-token-0123456789-0123456789-abcX' }), 't')).toBeNull()
+    expect(mockQuery).not.toHaveBeenCalled()
   })
 
   it('returns null when the header is missing or not Bearer', async () => {
@@ -49,15 +50,36 @@ describe('resolveServiceSession', () => {
   })
 
   it('throws when the owner user has role tech', async () => {
-    mockQueryOne.mockResolvedValue({ ...OWNER, role: 'tech' })
+    mockQuery.mockResolvedValue([{ ...OWNER, role: 'tech' }])
     await expect(resolveServiceSession(req(), 't')).rejects.toThrow('MCP owner must be owner/admin')
   })
 
-  it('builds an mcp traceId from x-mcp-client', async () => {
+  it('sets client from a valid x-mcp-client and keeps the uuid traceId', async () => {
     const s = await resolveServiceSession(
-      req({ authorization: 'Bearer secret-token', 'x-mcp-client': 'dovetails-os' }),
-      't',
+      req({ authorization: `Bearer ${TOKEN}`, 'x-mcp-client': 'dovetails-os' }),
+      'trace-9',
     )
-    expect(s?.traceId).toMatch(/^mcp:dovetails-os:[0-9a-f-]{36}$/)
+    expect(s?.client).toBe('dovetails-os')
+    expect(s?.traceId).toBe('trace-9')
+  })
+
+  it('rejects a malformed x-mcp-client', async () => {
+    for (const bad of ['Evil Client', 'a'.repeat(33), 'x:y', '']) {
+      expect(
+        await resolveServiceSession(req({ authorization: `Bearer ${TOKEN}`, 'x-mcp-client': bad }), 't'),
+      ).toBeNull()
+    }
+  })
+
+  it('treats a token shorter than 32 chars as disabled', async () => {
+    process.env.DOVETAILS_OS_SERVICE_TOKEN = 'short'
+    expect(await resolveServiceSession(req({ authorization: 'Bearer short' }), 't')).toBeNull()
+  })
+
+  it('throws for an unknown or ambiguous owner email', async () => {
+    mockQuery.mockResolvedValue([])
+    await expect(resolveServiceSession(req(), 't')).rejects.toThrow()
+    mockQuery.mockResolvedValue([OWNER, { ...OWNER, id: 'u-2' }])
+    await expect(resolveServiceSession(req(), 't')).rejects.toThrow('ambiguous')
   })
 })

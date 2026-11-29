@@ -11,6 +11,8 @@ export interface SessionPayload {
   userId: string;
   accountId: string;
   role: Role;
+  /** Service client name; copied into the DB session as app.client. */
+  client?: string;
 }
 
 type UserSessionRow = {
