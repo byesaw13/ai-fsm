@@ -24,7 +24,7 @@ The canonical product model is defined in `docs/canonical/DOMAIN_MODEL.md`. Tech
 
 ## DovetailsOS Endpoint
 
-Planned (TASK-261, not yet built). `/api/mcp` will be a route inside the web app, reached through the existing Cloudflare Tunnel. Once live it will be the only way DovetailsOS and AI apps touch Dovetails FSM data, and no outside system will read or write its database directly. Until cutover DovetailsOS still reads a nightly copy; that mirror is retired after cutover.
+In progress (TASK-261, not deployed). `/api/mcp` is a route inside the web app (streamable HTTP, stateless), reached through the existing Cloudflare Tunnel. Built so far: service-token sign-in and the 8 read tools in `apps/web/lib/mcp/tools`. Still to come: OAuth, the newer read tools, pricing, events and writes. Once live it will be the only way DovetailsOS and AI apps touch Dovetails FSM data, and no outside system will read or write its database directly. Until cutover DovetailsOS still reads a nightly copy; that mirror is retired after cutover.
 
 - **Sign-in:** no unauthenticated tool. The endpoint accepts only an OAuth access token issued by Dovetails FSM (for Claude and ChatGPT connectors; the owner can revoke each connected app) or `Authorization: Bearer $DOVETAILS_OS_SERVICE_TOKEN` (DovetailsOS). The cookie-login redirect does not apply to `/api/mcp`, `/.well-known/*`, or `/api/oauth/*`; each handler authenticates itself.
 - **Identity:** every caller acts as the owner user, resolved from `DOVETAILS_MCP_USER_EMAIL`. A `tech` role is rejected.

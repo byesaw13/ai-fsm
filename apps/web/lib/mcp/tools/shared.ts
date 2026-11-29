@@ -1,0 +1,22 @@
+import { formatCents } from "@ai-fsm/money";
+
+/** Read tools: connector apps may call them without asking. */
+export const READ_ONLY = { readOnlyHint: true } as const;
+
+/** Structured money value: always includes both raw cents and a display string. */
+export function money(cents: number | null | undefined): { cents: number; formatted: string } {
+  const value = cents ?? 0;
+  return { cents: value, formatted: formatCents(value) };
+}
+
+/** Whole minutes between two timestamps, or null if the activity is still open. */
+export function durationMinutes(
+  startedAt: string | Date | null | undefined,
+  endedAt: string | Date | null | undefined,
+): number | null {
+  if (!startedAt || !endedAt) return null;
+  const start = new Date(startedAt).getTime();
+  const end = new Date(endedAt).getTime();
+  if (Number.isNaN(start) || Number.isNaN(end)) return null;
+  return Math.max(0, Math.round((end - start) / 60000));
+}

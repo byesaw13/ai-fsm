@@ -1,0 +1,32 @@
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import type { ZodRawShape } from "zod";
+import type { AuthSession } from "../../auth/middleware";
+
+/** The resolved owner/admin identity a tool runs as. */
+export type Session = AuthSession;
+
+/**
+ * Minimal query surface a tool needs. Backed in production by the
+ * transaction-scoped client from `withReadOnlySession`; in tests by an
+ * in-memory fake. MCP clients never get a raw-SQL passthrough.
+ */
+export interface Executor {
+  query<T extends Record<string, unknown>>(
+    text: string,
+    params?: unknown[],
+  ): Promise<{ rows: T[] }>;
+}
+
+/**
+ * An MCP tool. `inputShape` is a Zod raw shape: the SDK turns it into the
+ * tool's JSON Schema and validates inbound args; each `run` re-parses so it is
+ * safe to call directly in tests.
+ */
+export interface ToolModule {
+  name: string;
+  title: string;
+  description: string;
+  inputShape: ZodRawShape;
+  annotations: ToolAnnotations;
+  run(exec: Executor, ctx: Session, input: unknown): Promise<unknown>;
+}

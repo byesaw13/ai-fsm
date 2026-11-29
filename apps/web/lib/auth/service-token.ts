@@ -7,7 +7,6 @@ type OwnerRow = {
   id: string;
   account_id: string;
   role: string;
-  [key: string]: unknown;
 };
 
 const MIN_TOKEN_LENGTH = 32;
@@ -59,7 +58,7 @@ export async function resolveServiceSession(
   // users has forced RLS; app_login_candidates is the SECURITY DEFINER lookup
   // the runtime role may call before any account context exists (migration 178).
   const matches = await query<OwnerRow>(
-    `SELECT * FROM app_login_candidates($1)`,
+    `SELECT id, account_id, role FROM app_login_candidates($1)`,
     [email.toLowerCase()],
   );
   if (matches.length === 0) throw new Error("MCP owner email matches no user");
