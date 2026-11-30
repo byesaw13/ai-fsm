@@ -204,13 +204,13 @@ docs-only commit after the event. Planned tests are not passing tests.
 | J1 | TASK-256 | 2026-11-25 (#785, CI green) | 2026-11-25 (#785, 757c2e03) | 2026-11-25 (~03:18 UTC, migration 221; by session e3) | 2026-11-25 (health ok, /login 200, internal email route 401 unauth, one automation per type, owner check email sent) |
 | J2 | TASK-257 | 2026-11-25 (#787, CI green) | 2026-11-25 (#787, a45a7293) | 2026-11-25 (~03:50 UTC, no migration) | 2026-11-25 (health ok, /login 200, Square link 401 unauth, live portal invoice 200) |
 | J3 | TASK-258 | 2026-11-25 (#788, CI green) | 2026-11-25 (#788, 70df1516) | 2026-11-25 (~04:25 UTC, migration 222) | 2026-11-25 (health ok, /login 200, removed pages 404, scan row gone, no web errors) |
-| K0 | Backlog TASK-261 and Track K | | | n/a | n/a |
-| K1 | TASK-261 (service token) | | | | |
-| K2 | TASK-261 (`/api/mcp` reads) | | | | |
-| K3 | TASK-261 (OAuth) | | | | |
-| K4 | TASK-261 (new read tools) | | | | |
-| K5 | TASK-261 (pricing, events, writes) | | | | |
-| K6 | TASK-261 (deploy and connect) | | | | |
+| K0 | Backlog TASK-261 and Track K | 2026-11-29 (#799) | 2026-11-29 (#799) | n/a | n/a |
+| K1 | TASK-261 (service token) | 2026-11-29 (#799) | 2026-11-29 (#799, 61e0dde5) | 2026-11-29 (deployed with K6) | 2026-11-29 (live with K6) |
+| K2 | TASK-261 (`/api/mcp` reads) | 2026-11-29 (#799) | 2026-11-29 (#799, 61e0dde5) | 2026-11-29 (deployed with K6) | 2026-11-29 (live with K6) |
+| K3 | TASK-261 (OAuth) | 2026-11-29 (#799) | 2026-11-29 (#799, 61e0dde5) | 2026-11-29 (deployed with K6) | 2026-11-29 (live with K6) |
+| K4 | TASK-261 (new read tools) | 2026-11-29 (#799) | 2026-11-29 (#799, 61e0dde5) | 2026-11-29 (deployed with K6) | 2026-11-29 (live with K6) |
+| K5 | TASK-261 (pricing, events, writes) | 2026-11-29 (#799) | 2026-11-29 (#799, 61e0dde5) | 2026-11-29 (deployed with K6) | 2026-11-29 (live with K6) |
+| K6 | TASK-261 (deploy and connect) | 2026-11-29 (#799) | 2026-11-29 (#799, 61e0dde5) | 2026-11-29 (./scripts/deploy.sh) | 2026-11-29 (/api/mcp returns 401 unauthenticated; owner still to connect Claude and ChatGPT apps) |
 | D5 | TASK-228 | 2026-10-31 (#741, CI green) | 2026-10-31 (#741, 047cfdb9) | 2026-10-31 (~16:42 UTC) | 2026-10-31 (health ok, /login 200) |
 
 ## Operating rules
@@ -480,6 +480,22 @@ additive endpoint). One step at a time:
 - **K6** Deploy and connect. Owner gates: setting
   `DOVETAILS_OS_SERVICE_TOKEN` and `DOVETAILS_MCP_USER_EMAIL` in garonhome's
   `.env`, deploying, and the tunnel hostname. Record the steps here.
+
+Status 2026-11-29: K0 to K6 done (PR #799, squash 61e0dde5, deployed with
+`./scripts/deploy.sh`). Live at `https://app.mydovetails.com/api/mcp`.
+garonhome's `.env` has `DOVETAILS_OS_SERVICE_TOKEN`,
+`DOVETAILS_MCP_USER_EMAIL` and `MCP_PUBLIC_BASE_URL`
+(`https://app.mydovetails.com`); migrations 224 to 226 applied. DovetailsOS
+is connected (feed poller live). Health check: an unauthenticated POST to
+`/api/mcp` returns 401. Rotate the token with `openssl rand -hex 32`, set it
+in both `.env` files, redeploy, rebuild DovetailsOS web.
+Not run: `scripts/db-provision-runtime.sh`, because production web still
+connects as the owner DB role. Run it when TASK-146 (switch web to
+`ai_fsm_web`) happens.
+Owner checks left: connect the Claude app and ChatGPT (custom connector, URL
+above, sign in as owner, approve; revoke under Settings, Connected apps).
+Known follow-ups: stored text bodies are capped at 1000 characters; no
+create-customer tool.
 
 Rules for every step: no tool writes SQL to business tables, no tool sends
 anything to a customer, write tools are `destructiveHint: true` and record
