@@ -51,6 +51,19 @@ SELECT format('GRANT EXECUTE ON FUNCTION public.app_login_candidates(text) TO %I
 WHERE :'runtime_role' = 'ai_fsm_web' \gexec
 SELECT format('GRANT EXECUTE ON FUNCTION public.portal_job_report_account(uuid) TO %I', :'runtime_role')
 WHERE :'runtime_role' = 'ai_fsm_web' \gexec
+-- MCP OAuth (migration 225): the register/token/revoke endpoints have no
+-- account session, so they use these SECURITY DEFINER functions.
+SELECT format('GRANT EXECUTE ON FUNCTION public.%s TO %I', f, :'runtime_role')
+FROM unnest(ARRAY[
+  'mcp_oauth_register_client(text, text, text[], text, text)',
+  'mcp_oauth_client(uuid)',
+  'mcp_oauth_issue_code(uuid, text, text, text, text, text, integer)',
+  'mcp_oauth_exchange_code(text, uuid, text, text, text, integer, text, integer)',
+  'mcp_oauth_refresh(text, uuid, text, integer, text, integer)',
+  'mcp_oauth_verify_access(text)',
+  'mcp_oauth_revoke_token(text, uuid)'
+]) AS f
+WHERE :'runtime_role' = 'ai_fsm_web' \gexec
 COMMIT;
 SQL
 echo "Provisioned restricted ${RUNTIME_DB_ROLE}; runtime connection settings were not changed."

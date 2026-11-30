@@ -10,9 +10,13 @@ vi.mock('next/headers', () => ({
 vi.mock('../session', () => ({
   getSession: vi.fn(),
 }))
+vi.mock('../service-token', () => ({
+  resolveServiceSession: vi.fn().mockResolvedValue(null),
+}))
 
 import { requireAuth, requireRole, withAuth, withRole } from '../middleware'
 import { getSession } from '../session'
+import { resolveServiceSession } from '../service-token'
 
 const mockGetSession = vi.mocked(getSession)
 
@@ -135,5 +139,33 @@ describe('withRole', () => {
     const response = await wrapped(makeRequest())
     expect(handler).not.toHaveBeenCalled()
     expect(response.status).toBe(403)
+  })
+})
+
+describe('service-token fallback', () => {
+  const OWNER = { ...FAKE_SESSION, traceId: 'ignored' }
+
+  it('a valid bearer session passes withRole owner/admin', async () => {
+    mockGetSession.mockResolvedValue(null)
+    vi.mocked(resolveServiceSession).mockResolvedValueOnce({ ...OWNER, client: 'dovetails-os' })
+    const handler = vi.fn().mockResolvedValue(new Response('ok'))
+    const res = await withRole(['owner', 'admin'], handler)(makeRequest())
+    expect(res.status).toBe(200)
+    expect(handler.mock.calls[0][1]).toMatchObject({ role: 'owner', client: 'dovetails-os' })
+  })
+
+  it('returns 503 SERVICE_AUTH_MISCONFIGURED when the owner lookup fails', async () => {
+    mockGetSession.mockResolvedValue(null)
+    vi.mocked(resolveServiceSession).mockRejectedValueOnce(new Error('MCP owner email matches no user'))
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const result = await requireAuth(makeRequest())
+    spy.mockRestore()
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.response.status).toBe(503)
+      const body = await result.response.json()
+      expect(body.error.code).toBe('SERVICE_AUTH_MISCONFIGURED')
+      expect(body.error.traceId).toBeTruthy()
+    }
   })
 })

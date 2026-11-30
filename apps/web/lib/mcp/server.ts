@@ -1,0 +1,78 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { withDbSession } from "../db";
+import { logger } from "../logger";
+import { ZodError } from "zod";
+import { ToolUserError, type Executor, type Session } from "./tools/types";
+import { tools } from "./tools";
+
+/**
+ * Run `fn` in a read-only, RLS-scoped transaction as `session`. Two guards back
+ * the read-tool contract: `withDbSession` sets the app.current_* vars the RLS
+ * policies read, and `transaction_read_only` makes Postgres reject any write.
+ */
+export async function withReadOnlySession<T>(
+  session: Session,
+  fn: (exec: Executor) => Promise<T>,
+): Promise<T> {
+  return withDbSession(session, async (client) => {
+    await client.query("SET LOCAL transaction_read_only = on");
+    return fn({
+      async query<R extends Record<string, unknown>>(text: string, params?: unknown[]) {
+        const result = await client.query<R>(text, params);
+        return { rows: result.rows };
+      },
+    });
+  });
+}
+
+/**
+ * What a tool error tells the caller: a ToolUserError or bad arguments
+ * verbatim, anything else only a trace id (details stay in the server log).
+ */
+export function toolErrorMessage(err: unknown, traceId: string): string {
+  if (err instanceof ToolUserError) return err.message;
+  if (err instanceof ZodError) {
+    return `Invalid arguments: ${err.issues.map((i) => i.message).join("; ")}`;
+  }
+  return `Internal error (traceId ${traceId})`;
+}
+
+/**
+ * An MCP server bound to one authenticated owner session, with every tool in
+ * `tools/index.ts` (reads in a read-only session, writes through /api/v1). Tool errors come back as `isError` results, not crashes, and never leak
+ * internals (see toolErrorMessage).
+ */
+export function createMcpServer(session: Session): McpServer {
+  const server = new McpServer({ name: "dovetails-fsm", version: "0.1.0" });
+  for (const tool of tools) {
+    server.registerTool(
+      tool.name,
+      {
+        title: tool.title,
+        description: tool.description,
+        inputSchema: tool.inputShape,
+        annotations: tool.annotations,
+      },
+      async (args) => {
+        try {
+          // Write tools never get a DB handle: they only call /api/v1 routes.
+          const result =
+            tool.kind === "write"
+              ? await tool.run(session, args)
+              : await withReadOnlySession(session, (exec) => tool.run(exec, session, args));
+          return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+        } catch (err) {
+          const message = toolErrorMessage(err, session.traceId);
+          if (!(err instanceof ToolUserError)) {
+            logger.error("mcp tool failed", err, { tool: tool.name, client: session.client, traceId: session.traceId });
+          }
+          return {
+            content: [{ type: "text" as const, text: JSON.stringify({ error: message }) }],
+            isError: true,
+          };
+        }
+      },
+    );
+  }
+  return server;
+}

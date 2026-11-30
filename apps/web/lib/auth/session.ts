@@ -11,6 +11,8 @@ export interface SessionPayload {
   userId: string;
   accountId: string;
   role: Role;
+  /** Service client name; copied into the DB session as app.client. */
+  client?: string;
 }
 
 type UserSessionRow = {
@@ -45,7 +47,27 @@ export async function getSession(): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(COOKIE_NAME)?.value;
   if (!token) return null;
+  return sessionFromToken(token);
+}
 
+/**
+ * The session for a raw `fsm_session` cookie value, read straight from a
+ * request's Cookie header. For route handlers that take a plain Request
+ * (the MCP OAuth consent page) rather than relying on next/headers.
+ */
+export async function getSessionFromRequest(req: Request): Promise<SessionPayload | null> {
+  const header = req.headers.get("cookie") ?? "";
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0 || part.slice(0, eq).trim() !== COOKIE_NAME) continue;
+    const value = part.slice(eq + 1).trim();
+    return value ? sessionFromToken(value) : null;
+  }
+  return null;
+}
+
+/** Verify the signed cookie and re-read the user, so a removed user is out. */
+async function sessionFromToken(token: string): Promise<SessionPayload | null> {
   const verified = await verifySession(token);
   if (!verified) return null;
 

@@ -17,6 +17,10 @@ The same change that changes what a step does updates that bubble's "there" text
 
 A sentence the owner saves on a bubble is a row in `map_notes`. Read the notes on a bubble before changing that step. The note is a request. It is not a task until it is promoted.
 
+## Owner map for Phase 5
+
+TASK-261 (DovetailsOS connection) sits under the floor on the platform row. It adds `/api/mcp` and `lib/mcp`, and no step on the job path changes what it does. The decision brain is DovetailsOS, outside this repo; this map shows the record. When a Track K step finishes, update the task's row in `work-items.json` and its status in the backlog index in the same change. Do not mark a `/api/mcp` file unused: the route is reached by external clients, not by imports.
+
 ## Unused code
 
 Do not delete a source file because it looks unused.

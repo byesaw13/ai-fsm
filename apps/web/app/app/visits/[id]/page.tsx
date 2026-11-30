@@ -51,6 +51,7 @@ import { loadVisitBriefing } from "@/lib/visits/briefing";
 import type { PropertyNoteContextRow, LastServiceRow } from "./VisitPropertyContext";
 import { VisitRecommendationPanel } from "./VisitRecommendationPanel";
 import { OnMyWayButton } from "./OnMyWayButton";
+import { ReleaseNoticesBanner } from "./ReleaseNoticesBanner";
 import {
   shouldShowPropertyContext,
   shouldShowFollowUp,
@@ -156,6 +157,7 @@ type VisitRow = Visit & {
   client_name: string | null;
   client_phone: string | null;
   work_order_id?: string | null;
+  customer_notices_held?: boolean;
 };
 
 type CountRow = { membership_visit_number: number | string };
@@ -480,6 +482,9 @@ export default async function VisitDetailPage({
 
   return (
     <PageContainer>
+      {visit.customer_notices_held && (session.role === "owner" || session.role === "admin") && currentStatus === "scheduled" ? (
+        <ReleaseNoticesBanner visitId={visit.id} />
+      ) : null}
       {overdue && canReschedule && (currentStatus === "scheduled" || currentStatus === "arrived") && (
         <OverdueVisitModal
           visitId={visit.id}

@@ -15,7 +15,10 @@ import { appointmentWhen, bookingConfirmedText, noticeTarget } from "./sms/custo
  * A visit is eligible if:
  * 1. Status is 'scheduled' (not yet started/completed/cancelled)
  * 2. scheduled_start is in the future
- * 3. Created within the last 48 hours (so we don't spam old unconfirmed visits)
+ * 3. Created (or released from an MCP hold) within the last 48 hours, so we
+ *    don't spam old unconfirmed visits
+ * 3b. Not held: a visit booked through /api/mcp waits for the owner's
+ *    "Confirm & notify customer" (visits.customer_notices_held, TASK-261)
  * 4. No 'booking_confirmed' audit entry exists for this visit yet
  */
 
@@ -69,7 +72,8 @@ export async function findEligibleBookings(
      WHERE v.account_id = $1
        AND v.status = 'scheduled'
        AND v.scheduled_start > now()
-       AND v.created_at >= now() - ($2 || ' hours')::interval
+       AND NOT v.customer_notices_held
+       AND COALESCE(v.notices_confirmed_at, v.created_at) >= now() - ($2 || ' hours')::interval
        AND NOT EXISTS (
          SELECT 1 FROM audit_log al
          WHERE al.entity_type = 'booking_confirmed'

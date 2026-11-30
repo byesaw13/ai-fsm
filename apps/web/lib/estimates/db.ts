@@ -9,7 +9,8 @@ export type { LineItemInput, Totals } from "./math";
 /**
  * Run fn within a PostgreSQL transaction with RLS session context set.
  *
- * Sets app.current_user_id, app.current_account_id, app.current_role as
+ * Sets app.current_user_id, app.current_account_id, app.current_role and
+ * app.client as
  * LOCAL (transaction-scoped) config vars so RLS policies can enforce
  * tenant isolation and role-based access.
  *
@@ -33,6 +34,10 @@ export async function withEstimateContext<T>(
     );
     await client.query("SELECT set_config('app.current_role', $1, true)", [
       session.role,
+    ]);
+    // Service/MCP callers: audit rows record the client name (empty = cookie user).
+    await client.query("SELECT set_config('app.client', $1, true)", [
+      session.client ?? "",
     ]);
     const result = await fn(client);
     await client.query("COMMIT");

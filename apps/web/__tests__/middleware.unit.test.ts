@@ -63,4 +63,28 @@ describe("security headers middleware", () => {
     const res = middleware(makeRequest("/api/v1/auth/login"));
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
   });
+
+  // MCP and OAuth endpoints authenticate in their own handlers (TASK-261);
+  // the middleware must pass them through, never redirect to /login.
+  it.each(["/api/mcp", "/.well-known/oauth-protected-resource", "/api/oauth/token"])(
+    "passes %s through without a login redirect",
+    (path) => {
+      const res = middleware(makeRequest(path));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("location")).toBeNull();
+      expect(res.headers.get("x-middleware-next")).toBe("1");
+    },
+  );
+
+  // The consent page sets its own CSP: form-action must name the app's
+  // redirect origin, which the global `form-action 'self'` would block.
+  it("leaves CSP and Referrer-Policy on /api/oauth/authorize to the route", () => {
+    const res = middleware(makeRequest("/api/oauth/authorize"));
+    expect(res.headers.get("Content-Security-Policy")).toBeNull();
+    expect(res.headers.get("Referrer-Policy")).toBeNull();
+    expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(middleware(makeRequest("/api/oauth/token")).headers.get("Content-Security-Policy")).toContain(
+      "form-action 'self'",
+    );
+  });
 });

@@ -1,0 +1,64 @@
+import type { AnyToolModule, ToolModule, WriteToolModule } from "./types";
+import searchClients from "./search-clients";
+import getClientSummary from "./get-client-summary";
+import getInvoiceStatus from "./get-invoice-status";
+import listUnpaidInvoices from "./list-unpaid-invoices";
+import listOpenEstimates from "./list-open-estimates";
+import getJobSummary from "./get-job-summary";
+import getRecentPayments from "./get-recent-payments";
+import getDailyOperationsLog from "./get-daily-operations-log";
+import getPropertyHistory from "./get-property-history";
+import listVisits from "./list-visits";
+import getVisit from "./get-visit";
+import searchPriceBook from "./search-price-book";
+import searchMaterialsPriceBook from "./search-materials-price-book";
+import getPricingSettings from "./get-pricing-settings";
+import getClientCommunications from "./get-client-communications";
+import priceEstimate from "./price-estimate";
+import eventsSince from "./events-since";
+import searchJobOutcomes from "./search-job-outcomes";
+import createDraftEstimate from "./write/create-draft-estimate";
+import updateEstimateLines from "./write/update-estimate-lines";
+import setOwnerAdjustment from "./write/set-owner-adjustment";
+import bookVisit from "./write/book-visit";
+import updatePricingSetting from "./write/update-pricing-setting";
+import updatePriceBookItem from "./write/update-price-book-item";
+import addNote from "./write/add-note";
+
+/** Read-only tools: run in a read-only, RLS-scoped transaction. */
+export const readTools: ToolModule[] = [
+  searchClients,
+  getClientSummary,
+  getInvoiceStatus,
+  listUnpaidInvoices,
+  listOpenEstimates,
+  getJobSummary,
+  getRecentPayments,
+  getDailyOperationsLog,
+  getPropertyHistory,
+  listVisits,
+  getVisit,
+  searchPriceBook,
+  searchMaterialsPriceBook,
+  getPricingSettings,
+  getClientCommunications,
+  priceEstimate,
+  eventsSince,
+  searchJobOutcomes,
+];
+
+/** Write tools: call /api/v1 routes only (never SQL), destructiveHint: true. */
+export const writeTools: WriteToolModule[] = [
+  createDraftEstimate,
+  updateEstimateLines,
+  setOwnerAdjustment,
+  bookVisit,
+  updatePricingSetting,
+  updatePriceBookItem,
+  addNote,
+];
+
+/** Every tool exposed by the server, in a stable order. */
+export const tools: AnyToolModule[] = [...readTools, ...writeTools];
+
+export type { AnyToolModule, ToolModule, WriteToolModule };

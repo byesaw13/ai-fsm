@@ -227,6 +227,26 @@ export function SettingsTabsClient({ role, userId, me, account, users, square, l
                 Open System Health Diagnostics &rarr;
               </Link>
             </Card>
+            {isOwner && (
+              <Card padding="default" style={{ marginTop: "var(--space-4)" }}>
+                <p style={{ margin: "0 0 var(--space-4)", fontSize: "var(--text-sm)", color: "var(--fg-muted)" }}>
+                  See and disconnect the AI apps (Claude, ChatGPT) you approved to use Dovetails.
+                </p>
+                <Link
+                  href={"/app/settings/connected-apps" as unknown as Route}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    fontSize: "var(--text-sm)",
+                    color: "var(--accent)",
+                    fontWeight: "var(--font-medium)",
+                    textDecoration: "none"
+                  }}
+                >
+                  Open Connected apps &rarr;
+                </Link>
+              </Card>
+            )}
           </section>
         )}
 

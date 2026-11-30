@@ -3,12 +3,15 @@ import { getSession } from "./session";
 import { hasRole } from "./permissions";
 import type { Role } from "@ai-fsm/domain";
 import { getTraceId } from "../tracing";
+import { resolveServiceSession } from "./service-token";
 
 export interface AuthSession {
   userId: string;
   accountId: string;
   role: Role;
   traceId: string;
+  /** MCP/service client name (x-mcp-client); recorded as audit_log.client. */
+  client?: string;
 }
 
 /**
@@ -25,7 +28,31 @@ export async function requireAuth(
   | { success: false; response: NextResponse }
 > {
   const traceId = getTraceId(request);
-  const session = await getSession();
+  let session: Omit<AuthSession, "traceId"> | null = await getSession();
+  if (!session) {
+    try {
+      session = await resolveServiceSession(request, traceId);
+    } catch (error) {
+      // Valid token but the owner is misconfigured. Detail stays in the log.
+      console.error(
+        "service auth misconfigured:",
+        error instanceof Error ? error.message : "unknown error",
+      );
+      return {
+        success: false,
+        response: NextResponse.json(
+          {
+            error: {
+              code: "SERVICE_AUTH_MISCONFIGURED",
+              message: "Service authentication is misconfigured",
+              traceId,
+            },
+          },
+          { status: 503 },
+        ),
+      };
+    }
+  }
 
   if (!session) {
     const response = NextResponse.json(
