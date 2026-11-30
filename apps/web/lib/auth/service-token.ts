@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "crypto";
+import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { roleSchema } from "@ai-fsm/domain";
 import { query } from "../db";
 import type { AuthSession } from "./middleware";
@@ -48,27 +48,24 @@ export function isServiceToken(presented: string): boolean {
   return !!expected && tokensMatch(presented, expected);
 }
 
+/** Audit client name for service-token calls that send no x-mcp-client. */
+export const DEFAULT_SERVICE_CLIENT = "dovetails-os";
+
 /**
- * Resolve a DovetailsOS / MCP service-token request to the owner session.
- * Returns null unless `Authorization: Bearer <DOVETAILS_OS_SERVICE_TOKEN>`
- * matches (an unset, empty, or under-32-character env var disables the login)
- * and any `x-mcp-client` header is a short lowercase slug. Throws only when
- * the token is valid but the owner is misconfigured.
+ * The caller's audit client name: a valid `x-mcp-client` slug, `fallback`
+ * when the header is absent, or null when it is present but malformed.
  */
-export async function resolveServiceSession(
-  req: Request,
-  traceId: string,
-): Promise<AuthSession | null> {
-  const expected = configuredToken();
-  if (!expected) return null;
+function clientName(req: Request, fallback: string | null): string | null {
+  const header = req.headers.get("x-mcp-client")?.trim();
+  if (header === undefined) return fallback;
+  return CLIENT_NAME.test(header) ? header : null;
+}
 
-  const header = req.headers.get("authorization") ?? "";
-  const match = /^Bearer (.+)$/i.exec(header);
-  if (!match || !tokensMatch(match[1], expected)) return null;
-
-  const clientHeader = req.headers.get("x-mcp-client")?.trim();
-  if (clientHeader !== undefined && !CLIENT_NAME.test(clientHeader)) return null;
-
+/**
+ * The owner every service/MCP caller acts as, from DOVETAILS_MCP_USER_EMAIL.
+ * Throws when it is unset, matches no user or several, or is not owner/admin.
+ */
+export async function resolveServiceOwner(traceId: string): Promise<AuthSession> {
   const email = process.env.DOVETAILS_MCP_USER_EMAIL?.trim();
   if (!email) throw new Error("DOVETAILS_MCP_USER_EMAIL is not set");
 
@@ -86,12 +83,86 @@ export async function resolveServiceSession(
   if (!role.success || (role.data !== "owner" && role.data !== "admin")) {
     throw new Error("MCP owner must be owner/admin");
   }
+  return { userId: user.id, accountId: user.account_id, role: role.data, traceId };
+}
 
-  return {
-    userId: user.id,
-    accountId: user.account_id,
-    role: role.data,
-    traceId,
-    ...(clientHeader ? { client: clientHeader } : {}),
-  };
+/**
+ * Resolve a DovetailsOS service-token request to /api/mcp to the owner
+ * session. Only lib/mcp/auth.ts calls this: /api/v1 routes (requireAuth) do
+ * not accept the service token. Returns null unless
+ * `Authorization: Bearer <DOVETAILS_OS_SERVICE_TOKEN>` matches (an unset,
+ * empty, or under-32-character env var disables the login) and any
+ * `x-mcp-client` header is a short lowercase slug. `client` is always set
+ * (default "dovetails-os"), so every audit row names the caller. Throws only
+ * when the token is valid but the owner is misconfigured.
+ */
+export async function resolveServiceSession(
+  req: Request,
+  traceId: string,
+): Promise<AuthSession | null> {
+  const expected = configuredToken();
+  if (!expected) return null;
+
+  const header = req.headers.get("authorization") ?? "";
+  const match = /^Bearer (.+)$/i.exec(header);
+  if (!match || !tokensMatch(match[1], expected)) return null;
+
+  const client = clientName(req, DEFAULT_SERVICE_CLIENT);
+  if (!client) return null;
+
+  return { ...(await resolveServiceOwner(traceId)), client };
+}
+
+// ── Loopback secret for MCP write tools ─────────────────────────────────────
+
+/** Header carrying the per-process loopback secret (lib/mcp/internal-api.ts). */
+export const INTERNAL_SECRET_HEADER = "x-ai-fsm-internal";
+
+const SECRET_KEY = Symbol.for("ai-fsm.internal-api-secret");
+type SecretHolder = { [SECRET_KEY]?: string };
+
+/**
+ * A random secret generated once per server process and kept on globalThis,
+ * so every Next route bundle in the process sees the same value. It never
+ * leaves the process: MCP write tools send it to this same server over
+ * loopback, and nothing else knows it. A restart makes a new one.
+ */
+export function internalApiSecret(): string {
+  const holder = globalThis as SecretHolder;
+  holder[SECRET_KEY] ??= randomBytes(32).toString("hex");
+  return holder[SECRET_KEY];
+}
+
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"]);
+
+/**
+ * True unless the request shows signs of arriving from outside the process
+ * host. Next (15.x base-server) fills x-forwarded-for from the socket's remote
+ * address when the client sent none; cloudflared sends the visitor's address
+ * and cf-connecting-ip. So a loopback call carries either no x-forwarded-for
+ * or only loopback addresses, and never cf-connecting-ip.
+ */
+function looksLoopback(req: Request): boolean {
+  if (req.headers.get("cf-connecting-ip")) return false;
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (forwarded === null) return true;
+  return forwarded.split(",").every((part) => LOOPBACK.has(part.trim().toLowerCase()));
+}
+
+/**
+ * Resolve an MCP write tool's loopback call to an /api/v1 route: the owner
+ * session, attributed to the MCP caller's client. Returns null unless the
+ * request carries this process's loopback secret, looks loopback-origin and
+ * names a valid client. Throws only when the owner is misconfigured.
+ */
+export async function resolveInternalSession(
+  req: Request,
+  traceId: string,
+): Promise<AuthSession | null> {
+  const presented = req.headers.get(INTERNAL_SECRET_HEADER);
+  if (!presented || !tokensMatch(presented, internalApiSecret())) return null;
+  if (!looksLoopback(req)) return null;
+  const client = clientName(req, null);
+  if (!client) return null;
+  return { ...(await resolveServiceOwner(traceId)), client };
 }

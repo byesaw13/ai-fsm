@@ -51,8 +51,10 @@ function fail(status: number, code: string, message: string, traceId: string, de
   return NextResponse.json({ error: { code, message, ...(details ? { details } : {}), traceId } }, { status });
 }
 
-// PATCH /api/v1/price-book/[id] — owner/admin edits one service (audit logged)
-export const PATCH = withRole(["owner", "admin"], async (request: NextRequest, session: AuthSession) => {
+// PATCH /api/v1/price-book/[id] — the owner edits one service (audit logged).
+// Owner only: price_book has no account_id or RLS policy, so an edit here
+// changes the shared book (TASK-146 tracks scoping it).
+export const PATCH = withRole(["owner"], async (request: NextRequest, session: AuthSession) => {
   const id = request.nextUrl.pathname.split("/").pop() ?? "";
   if (!ID.test(id)) return fail(404, "NOT_FOUND", "Price-book item not found", session.traceId);
 

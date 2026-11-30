@@ -5,9 +5,6 @@ import { logger } from "../logger";
 import { verifyAccessToken } from "./access-token";
 import { protectedResourceMetadataUrl, publicBaseUrl } from "./oauth/config";
 
-/** Client name for service-token calls that send no x-mcp-client header. */
-const DEFAULT_SERVICE_CLIENT = "dovetails-os";
-
 /**
  * 401 pointing at the RFC 9728 metadata so connector apps can start OAuth.
  * The URL comes from MCP_PUBLIC_BASE_URL, never from request headers; when
@@ -28,7 +25,8 @@ function unavailable(code: string, message: string, traceId: string): Response {
 
 /**
  * Authenticate an /api/mcp request. Accepts only a bearer token: the
- * DovetailsOS service token, or an ai-fsm OAuth access token. Cookies are not
+ * DovetailsOS service token, or an ai-fsm OAuth access token. This is the only
+ * place the service token is a login; /api/v1 routes refuse it. Cookies are not
  * consulted. Every caller acts as an owner/admin; `client` names the caller
  * for audit rows. Anything else is a 401.
  */
@@ -53,7 +51,6 @@ export async function authenticateMcp(
     // Null here means the x-mcp-client header was invalid. The service
     // secret never goes on to the OAuth verifier.
     if (!session) return unauthorized(req, traceId);
-    session = { ...session, client: session.client ?? DEFAULT_SERVICE_CLIENT };
   } else {
     try {
       session = await verifyAccessToken(token, traceId);

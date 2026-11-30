@@ -1,20 +1,24 @@
 import { ToolUserError } from "./tools/types";
-import { resolveServiceSession } from "../auth/service-token";
+import { INTERNAL_SECRET_HEADER, internalApiSecret, resolveServiceOwner } from "../auth/service-token";
 
 /**
  * Write tools call ai-fsm's own /api/v1 route handlers over loopback, so every
  * write gets the route's validation, pricing, RLS session and audit row. The
- * request carries the service token and the MCP caller's client name, so the
- * audit row records `client` = the app that asked (dovetails-os, claude, ...).
+ * request carries this process's loopback secret (internalApiSecret: random
+ * per process, never configured, never sent anywhere but here) and the MCP
+ * caller's client name, so the audit row records `client` = the app that
+ * asked (dovetails-os, claude, ...). requireAuth accepts that secret only on
+ * loopback-looking requests; the DovetailsOS service token itself is not a
+ * login on /api/v1.
  *
  * In the garonhome container Next listens on 0.0.0.0:$PORT (Dockerfile:
  * PORT=3000, HOSTNAME=0.0.0.0), so 127.0.0.1:3000 reaches the same server.
  * INTERNAL_API_BASE overrides it.
  *
- * Write tools therefore need DOVETAILS_OS_SERVICE_TOKEN (and
- * DOVETAILS_MCP_USER_EMAIL) set even when every caller signs in with OAuth.
- * The routes act as that service owner, so each call first checks that the
- * service owner is in the caller's account and fails closed otherwise.
+ * Write tools need DOVETAILS_MCP_USER_EMAIL set even when every caller signs
+ * in with OAuth. The routes act as that service owner, so each call first
+ * checks that the service owner is in the caller's account and fails closed
+ * otherwise.
  */
 
 /** Paths a write tool must never call: anything that reaches a customer. */
@@ -71,21 +75,15 @@ export async function callInternalApi(
   if (!path.startsWith("/api/v1/") || path.includes("..") || CUSTOMER_SEND_PATH.test(path)) {
     throw new Error(`write tool path not allowed: ${path}`);
   }
-  const token = process.env.DOVETAILS_OS_SERVICE_TOKEN?.trim();
-  if (!token) throw new Error("DOVETAILS_OS_SERVICE_TOKEN is not set; write tools are disabled");
-
   // The route will act as the service owner: refuse unless that owner is in
   // the MCP caller's account (fail closed when it cannot be resolved).
-  const owner = await resolveServiceSession(
-    new Request("http://internal/", { headers: { authorization: `Bearer ${token}`, "x-mcp-client": client } }),
-    opts.traceId,
-  );
-  if (!owner || owner.accountId !== opts.accountId) {
+  const owner = await resolveServiceOwner(opts.traceId);
+  if (owner.accountId !== opts.accountId) {
     throw new Error("service owner account does not match the MCP caller; write refused");
   }
 
   const headers: Record<string, string> = {
-    authorization: `Bearer ${token}`,
+    [INTERNAL_SECRET_HEADER]: internalApiSecret(),
     "x-mcp-client": client,
     accept: "application/json",
   };

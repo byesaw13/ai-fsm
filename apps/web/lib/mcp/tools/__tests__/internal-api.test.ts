@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { resolveServiceSession } = vi.hoisted(() => ({
-  resolveServiceSession: vi.fn(async () => ({ userId: "u1", accountId: "acct-1", role: "owner", traceId: "t" })),
+const { resolveServiceOwner } = vi.hoisted(() => ({
+  resolveServiceOwner: vi.fn(async () => ({ userId: "u1", accountId: "acct-1", role: "owner", traceId: "t" })),
 }));
-vi.mock("../../../auth/service-token", () => ({ resolveServiceSession }));
+vi.mock("../../../auth/service-token", () => ({
+  resolveServiceOwner,
+  INTERNAL_SECRET_HEADER: "x-ai-fsm-internal",
+  internalApiSecret: () => "per-process-secret",
+}));
 
 import { callInternalApi, internalApiBase } from "../../internal-api";
 import { ToolUserError } from "../types";
@@ -33,7 +37,7 @@ describe("callInternalApi", () => {
     expect(internalApiBase()).toBe("http://web:3000");
   });
 
-  it("sends the service token, the caller's client name and the trace id", async () => {
+  it("sends the loopback secret (never the service token), the caller's client name and the trace id", async () => {
     vi.stubEnv("DOVETAILS_OS_SERVICE_TOKEN", TOKEN);
     vi.stubEnv("INTERNAL_API_BASE", "");
     vi.stubEnv("PORT", "");
@@ -42,7 +46,9 @@ describe("callInternalApi", () => {
     expect(out).toEqual({ status: 201, json: { id: "e1" } });
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("http://127.0.0.1:3000/api/v1/estimates");
-    expect(init?.headers).toMatchObject({ authorization: `Bearer ${TOKEN}`, "x-mcp-client": "claude", "x-trace-id": "t-1" });
+    expect(init?.headers).toMatchObject({ "x-ai-fsm-internal": "per-process-secret", "x-mcp-client": "claude", "x-trace-id": "t-1" });
+    expect(init?.headers).not.toHaveProperty("authorization");
+    expect(JSON.stringify(init?.headers)).not.toContain(TOKEN);
     expect(init?.body).toBe(JSON.stringify({ a: 1 }));
     expect(init?.redirect).toBe("error");
   });
@@ -53,8 +59,8 @@ describe("callInternalApi", () => {
     await expect(
       callInternalApi("claude", "POST", "/api/v1/estimates", {}, { traceId: "t", accountId: "other-acct" }),
     ).rejects.toThrow(/account does not match/);
-    resolveServiceSession.mockResolvedValueOnce(null as never);
-    await expect(callInternalApi("claude", "POST", "/api/v1/estimates", {}, OPTS)).rejects.toThrow(/account does not match/);
+    resolveServiceOwner.mockRejectedValueOnce(new Error("MCP owner email matches no user"));
+    await expect(callInternalApi("claude", "POST", "/api/v1/estimates", {}, OPTS)).rejects.toThrow(/matches no user/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -103,8 +109,9 @@ describe("callInternalApi", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("is disabled without the service token", async () => {
+  it("works without DOVETAILS_OS_SERVICE_TOKEN (OAuth-only callers still write)", async () => {
     vi.stubEnv("DOVETAILS_OS_SERVICE_TOKEN", "");
-    await expect(callInternalApi("c", "POST", "/api/v1/estimates", {}, OPTS)).rejects.toThrow(/DOVETAILS_OS_SERVICE_TOKEN/);
+    respond(201, { id: "e1" });
+    await expect(callInternalApi("c", "POST", "/api/v1/estimates", {}, OPTS)).resolves.toEqual({ status: 201, json: { id: "e1" } });
   });
 });

@@ -3,14 +3,14 @@ import { getSession } from "./session";
 import { hasRole } from "./permissions";
 import type { Role } from "@ai-fsm/domain";
 import { getTraceId } from "../tracing";
-import { resolveServiceSession } from "./service-token";
+import { resolveInternalSession } from "./service-token";
 
 export interface AuthSession {
   userId: string;
   accountId: string;
   role: Role;
   traceId: string;
-  /** MCP/service client name (x-mcp-client); recorded as audit_log.client. */
+  /** MCP caller's client name (x-mcp-client); recorded as audit_log.client. Set only on MCP write tools' loopback calls. */
   client?: string;
 }
 
@@ -31,7 +31,9 @@ export async function requireAuth(
   let session: Omit<AuthSession, "traceId"> | null = await getSession();
   if (!session) {
     try {
-      session = await resolveServiceSession(request, traceId);
+      // Only MCP write tools' loopback calls (lib/mcp/internal-api.ts). The
+      // DovetailsOS service token is NOT a login here: /api/mcp checks it.
+      session = await resolveInternalSession(request, traceId);
     } catch (error) {
       // Valid token but the owner is misconfigured. Detail stays in the log.
       console.error(

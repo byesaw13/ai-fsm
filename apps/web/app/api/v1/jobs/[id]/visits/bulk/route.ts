@@ -183,8 +183,8 @@ export const POST = withRole(
         const { rows } = await client.query(
           `INSERT INTO visits (
              account_id, job_id, work_order_id, assigned_user_id,
-             scheduled_start, scheduled_end, tech_notes, visit_type
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             scheduled_start, scheduled_end, tech_notes, visit_type, customer_notices_held
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
            RETURNING *`,
           [
             session.accountId,
@@ -195,6 +195,9 @@ export const POST = withRole(
             day.scheduled_end,
             tech_notes ?? null,
             visit_type,
+            // Same hold as the single-visit route: a service/MCP caller's
+            // bookings send nothing to the customer until the owner confirms.
+            !!session.client,
           ],
         );
         const visit = rows[0];
