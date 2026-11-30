@@ -1,7 +1,9 @@
 # TASK-261: DovetailsOS connection — MCP endpoint for reads, pricing, events and approved writes
 
 Status:
-In Progress
+Done (2026-11-29, PR #799, deployed) except the owner check: connect the Claude app and ChatGPT as custom connectors and confirm they list the tools.
+
+Follow-ups: run `scripts/db-provision-runtime.sh` when TASK-146 (web as `ai_fsm_web`) happens, since prod web still uses the owner DB role. Stored text bodies are capped at 1000 characters. No create-customer tool yet.
 
 Epic:
 EPIC-005 Platform & Delivery
