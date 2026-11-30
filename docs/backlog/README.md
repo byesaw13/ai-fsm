@@ -243,7 +243,7 @@ closed in tests; owner-flow AC still open.
 | TASK-258 | [Remove three features that were never used](TASK-258-remove-unused-features.md) | 005 | Done |
 | TASK-259 | [Move AI features to the current Claude models](TASK-259-claude-5-5-models.md) | 005 | In Progress |
 | TASK-260 | [Dovetails Phone: our own Android app for customer calls and texts](TASK-260-dovetails-phone-app.md) | 005 | In Progress |
-| TASK-261 | [DovetailsOS connection: MCP endpoint for reads, pricing, events and approved writes](TASK-261-dovetails-os-mcp.md) | 005 | In Progress |
+| TASK-261 | [DovetailsOS connection: MCP endpoint for reads, pricing, events and approved writes](TASK-261-dovetails-os-mcp.md) | 005 | Done |
 | TASK-182 | [On approval, request the deposit and start scheduling](../archive/backlog-done/TASK-182-deposit-request-scheduling.md) | 002 | Done |
 | TASK-001 | Vehicle Mileage Sessions | 001 | Done |
 | TASK-002 | Vehicle Session Recovery | 001 | Done |
