@@ -59,6 +59,7 @@ const EXPECTED_TOOLS = [
   "list_visits",
   "price_estimate",
   "search_clients",
+  "search_job_outcomes",
   "search_materials_price_book",
   "search_price_book",
   "update_estimate_lines",
@@ -298,7 +299,7 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     expect((named as Exclude<typeof named, Response>).client).toBe("claude-code");
   });
 
-  it("lists the 17 read tools (readOnlyHint) and 7 write tools (destructiveHint)", async () => {
+  it("lists the 18 read tools (readOnlyHint) and 7 write tools (destructiveHint)", async () => {
     const client = await connect(auth);
     try {
       const { tools } = await client.listTools();
@@ -413,6 +414,99 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     const other = await call("get_client_communications", { client_id: kimB });
     expect(other.isError).toBe(true);
     expect(other.body).toEqual({ error: `No customer found with id ${kimB}` });
+  });
+
+  it("search_job_outcomes: estimate 4h vs tracked 6h, materials, exclusions, filters, other account hidden", async () => {
+    const one = async (sql: string, params: unknown[]) => (await admin.query<{ id: string }>(sql, params)).rows[0].id;
+    const cust = await one("INSERT INTO clients (account_id, name) VALUES ($1, 'Outcome Customer') RETURNING id", [accountA]);
+    const job = await one(
+      `INSERT INTO jobs (account_id, client_id, title, description, job_type, status, created_by)
+       VALUES ($1, $2, 'Deck railing 50%_off', 'Scrape and stain', 'painting', 'completed', $3) RETURNING id`,
+      [accountA, cust, ownerA],
+    );
+    const other = await one(
+      `INSERT INTO jobs (account_id, client_id, title, job_type, status, created_by)
+       VALUES ($1, $2, 'Fix gate latch', 'repair', 'in_progress', $3) RETURNING id`,
+      [accountA, cust, ownerA],
+    );
+    const custB = await one("INSERT INTO clients (account_id, name) VALUES ($1, 'Outcome B') RETURNING id", [accountB]);
+    const jobB = await one(
+      `INSERT INTO jobs (account_id, client_id, title, job_type, status, created_by)
+       VALUES ($1, $2, 'Deck railing B', 'painting', 'completed', $3) RETURNING id`,
+      [accountB, custB, ownerB],
+    );
+    const est = await one(
+      `INSERT INTO estimates (account_id, client_id, job_id, status, total_cents, internal_material_cost_cents, created_by)
+       VALUES ($1, $2, $3, 'approved', 90000, 20000, $4) RETURNING id`,
+      [accountA, cust, job, ownerA],
+    );
+    const opt = await one("INSERT INTO estimate_options (estimate_id, label) VALUES ($1, 'Better') RETURNING id", [est]);
+    await admin.query(
+      `INSERT INTO estimate_line_items (estimate_id, description, quantity, unit_price_cents, total_cents, line_item_type, hours_low, hours_high, option_id)
+       VALUES ($1, 'Stain railing', 1, 50000, 50000, 'labor', 3, 5, NULL),
+              ($1, 'Option: rebuild posts', 1, 99000, 99000, 'labor', 10, 10, $2),
+              ($1, 'Stain, 2 gal', 1, 20000, 20000, 'materials', NULL, NULL, NULL)`,
+      [est, opt],
+    );
+    const site = await one(
+      `INSERT INTO visits (account_id, job_id, visit_type, scheduled_start, scheduled_end)
+       VALUES ($1, $2, 'site_visit', now(), now() + interval '1 hour') RETURNING id`,
+      [accountA, job],
+    );
+    const entry = (start: string, hours: number, extra: { entity?: [string, string]; bucket?: string; voided?: boolean }) =>
+      admin.query(
+        `INSERT INTO activity_entries (account_id, activity_type, category, started_at, ended_at, entity_type, entity_id, labor_bucket, voided_at)
+         VALUES ($1, 'job_work', 'revenue', $2::timestamptz, $2::timestamptz + make_interval(hours => $3), $4, $5, $6, $7)`,
+        [accountA, start, hours, extra.entity?.[0] ?? "job", extra.entity?.[1] ?? job, extra.bucket ?? "billable",
+          extra.voided ? new Date() : null],
+      );
+    await entry("2026-01-05T13:00:00Z", 4, {});
+    await entry("2026-01-06T13:00:00Z", 2, {});
+    await entry("2026-01-07T13:00:00Z", 3, { voided: true });
+    await entry("2026-01-08T13:00:00Z", 1, { bucket: "overhead" });
+    await entry("2026-01-09T13:00:00Z", 2, { entity: ["visit", site] });
+    await admin.query(
+      `INSERT INTO expenses (account_id, job_id, vendor_name, category, amount_cents, expense_date, created_by)
+       VALUES ($1, $2, 'Paint store', 'materials', 25000, '2026-01-05', $3),
+              ($1, $2, 'Gas', 'fuel', 4000, '2026-01-05', $3)`,
+      [accountA, job, ownerA],
+    );
+
+    const all = await call("search_job_outcomes", { keywords: ["railing"] });
+    expect(all.isError).toBe(false);
+    expect(all.body.jobs.map((j: any) => j.job_id)).toEqual([job]);
+    expect(all.body.jobs.map((j: any) => j.job_id)).not.toContain(jobB);
+    expect(all.body.jobs[0]).toMatchObject({
+      title: "Deck railing 50%_off",
+      job_type: "painting",
+      status: "completed",
+      estimate_id: est,
+      estimate_total: { cents: 90000 },
+      estimated_labor_hours: 4,
+      actual_labor_hours: 6,
+      estimated_material: { cents: 20000 },
+      actual_material: { cents: 25000 },
+      labor_hours_source: "line_item_hours",
+      material_source: "internal_material_cost",
+    });
+    expect(all.body.jobs[0].completed_at).not.toBeNull();
+
+    // estimate lines are searched too; wildcards in keywords are literal
+    expect((await call("search_job_outcomes", { keywords: ["stain, 2"] })).body.jobs.map((j: any) => j.job_id)).toEqual([job]);
+    expect((await call("search_job_outcomes", { keywords: ["50%_off"] })).body.jobs).toHaveLength(1);
+    expect((await call("search_job_outcomes", { keywords: ["deck%off"] })).body.jobs).toHaveLength(0);
+    expect((await call("search_job_outcomes", { keywords: ["railing"], job_type: "repair" })).body.jobs).toHaveLength(0);
+
+    const repair = await call("search_job_outcomes", { job_type: "repair" });
+    expect(repair.body.jobs).toEqual([
+      expect.objectContaining({
+        job_id: other, completed_at: null, estimate_id: null, estimate_total: null,
+        estimated_labor_hours: null, actual_labor_hours: null, labor_hours_source: "none", material_source: "none",
+      }),
+    ]);
+    const since = await call("search_job_outcomes", { completed_since: "2000-01-01" });
+    expect(since.body.jobs.map((j: any) => j.job_id)).toEqual([job]);
+    expect((await call("search_job_outcomes", { completed_since: "2999-01-01" })).body.jobs).toEqual([]);
   });
 
   it("RLS hides other accounts even without an account_id predicate", async () => {

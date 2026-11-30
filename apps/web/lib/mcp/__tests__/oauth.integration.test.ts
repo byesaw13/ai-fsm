@@ -367,7 +367,7 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
       );
       try {
         const { tools } = await client.listTools();
-        expect(tools.length).toBe(24);
+        expect(tools.length).toBe(25);
       } finally {
         await client.close();
       }

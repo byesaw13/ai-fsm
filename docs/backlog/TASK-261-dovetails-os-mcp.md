@@ -45,7 +45,10 @@ Scope (steps, each a commit on `feat/dovetails-os-mcp`; runbook Track K):
    next call.
 4. New read tools: property history, visits and walkthrough assessments
    (rooms, dimensions, notes, media references), service and materials price
-   books, pricing settings, client communications.
+   books, pricing settings, client communications, and job outcomes
+   (`search_job_outcomes`: approved estimate vs tracked billable hours and
+   materials expenses per job, filterable by keyword, job type, completion
+   date).
 5. `price_estimate` (ai-fsm's pricing engine, no write), `events_since`
    (cursor over `attention_events`, `workflow_events` and inbound
    `communications_log`), and write tools that call `/api/v1/*` handlers:

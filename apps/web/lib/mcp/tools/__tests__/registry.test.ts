@@ -21,6 +21,7 @@ const EXPECTED = [
   "get_client_communications",
   "price_estimate",
   "events_since",
+  "search_job_outcomes",
 ];
 
 const EXPECTED_WRITE = [
@@ -34,7 +35,7 @@ const EXPECTED_WRITE = [
 ];
 
 describe("tool registry", () => {
-  it("exposes exactly the seventeen read tools and seven write tools", () => {
+  it("exposes exactly the eighteen read tools and seven write tools", () => {
     expect(readTools.map((t) => t.name).sort()).toEqual([...EXPECTED].sort());
     expect(writeTools.map((t) => t.name).sort()).toEqual([...EXPECTED_WRITE].sort());
     expect(tools.length).toBe(EXPECTED.length + EXPECTED_WRITE.length);
