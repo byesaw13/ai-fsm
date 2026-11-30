@@ -48,6 +48,13 @@ batch processor — it bypasses RLS by design).
       Include remaining sessionless/token/internal entry points, not only
       portal + booking + intake.
 
+- [ ] **Shared `price_book` grants.** `price_book` has no `account_id` and no
+      RLS policy, so any account's owner edits the one shared book
+      (`PATCH /api/v1/price-book/[id]`, owner-only since the TASK-261 review;
+      the MCP `update_price_book_item` tool uses it). Before the flip, decide
+      the `ai_fsm_web` grants on it (SELECT for all; UPDATE only through that
+      route) or give it an account scope.
+
 ## Non-goals
 
 - Flipping the runtime role in this task's first PR (that is the cutover, gated

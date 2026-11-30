@@ -38,6 +38,22 @@ export function toolErrorMessage(err: unknown, traceId: string): string {
 }
 
 /**
+ * The JSON body of an isError tool result. `code` tells a program caller
+ * (DovetailsOS) what kind of failure it is: "INTERNAL" means ai-fsm failed
+ * (a DB error, an internal route's 5xx) and the same call may work on retry;
+ * "TOOL_ERROR" and "INVALID_ARGUMENTS" are answers about the request itself.
+ */
+export function toolErrorBody(
+  err: unknown,
+  traceId: string,
+): { error: string; code: "TOOL_ERROR" | "INVALID_ARGUMENTS" | "INTERNAL"; traceId?: string } {
+  const error = toolErrorMessage(err, traceId);
+  if (err instanceof ToolUserError) return { error, code: "TOOL_ERROR" };
+  if (err instanceof ZodError) return { error, code: "INVALID_ARGUMENTS" };
+  return { error, code: "INTERNAL", traceId };
+}
+
+/**
  * An MCP server bound to one authenticated owner session, with every tool in
  * `tools/index.ts` (reads in a read-only session, writes through /api/v1). Tool errors come back as `isError` results, not crashes, and never leak
  * internals (see toolErrorMessage).
@@ -62,12 +78,12 @@ export function createMcpServer(session: Session): McpServer {
               : await withReadOnlySession(session, (exec) => tool.run(exec, session, args));
           return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
         } catch (err) {
-          const message = toolErrorMessage(err, session.traceId);
+          const body = toolErrorBody(err, session.traceId);
           if (!(err instanceof ToolUserError)) {
             logger.error("mcp tool failed", err, { tool: tool.name, client: session.client, traceId: session.traceId });
           }
           return {
-            content: [{ type: "text" as const, text: JSON.stringify({ error: message }) }],
+            content: [{ type: "text" as const, text: JSON.stringify(body) }],
             isError: true,
           };
         }

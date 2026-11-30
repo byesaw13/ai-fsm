@@ -11,12 +11,12 @@ vi.mock('../session', () => ({
   getSession: vi.fn(),
 }))
 vi.mock('../service-token', () => ({
-  resolveServiceSession: vi.fn().mockResolvedValue(null),
+  resolveInternalSession: vi.fn().mockResolvedValue(null),
 }))
 
 import { requireAuth, requireRole, withAuth, withRole } from '../middleware'
 import { getSession } from '../session'
-import { resolveServiceSession } from '../service-token'
+import { resolveInternalSession } from '../service-token'
 
 const mockGetSession = vi.mocked(getSession)
 
@@ -142,12 +142,12 @@ describe('withRole', () => {
   })
 })
 
-describe('service-token fallback', () => {
+describe('loopback internal-secret fallback', () => {
   const OWNER = { ...FAKE_SESSION, traceId: 'ignored' }
 
-  it('a valid bearer session passes withRole owner/admin', async () => {
+  it('a valid loopback internal session passes withRole owner/admin', async () => {
     mockGetSession.mockResolvedValue(null)
-    vi.mocked(resolveServiceSession).mockResolvedValueOnce({ ...OWNER, client: 'dovetails-os' })
+    vi.mocked(resolveInternalSession).mockResolvedValueOnce({ ...OWNER, client: 'dovetails-os' })
     const handler = vi.fn().mockResolvedValue(new Response('ok'))
     const res = await withRole(['owner', 'admin'], handler)(makeRequest())
     expect(res.status).toBe(200)
@@ -156,7 +156,7 @@ describe('service-token fallback', () => {
 
   it('returns 503 SERVICE_AUTH_MISCONFIGURED when the owner lookup fails', async () => {
     mockGetSession.mockResolvedValue(null)
-    vi.mocked(resolveServiceSession).mockRejectedValueOnce(new Error('MCP owner email matches no user'))
+    vi.mocked(resolveInternalSession).mockRejectedValueOnce(new Error('MCP owner email matches no user'))
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const result = await requireAuth(makeRequest())
     spy.mockRestore()

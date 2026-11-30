@@ -26,6 +26,8 @@ const COVERED_BY_ATTENTION = ["estimate.approved", "estimate.declined", "invoice
 export type EventKind = "text_in" | "visit_closed" | "walkthrough_closed" | "estimate_responded" | "other";
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+/** Cursor before every event: what from_start returns when nothing is retained yet. */
+const START_CURSOR_AT = "1970-01-01T00:00:00.000000Z";
 
 const inputShape = {
   cursor: z.string().optional().describe("The cursor from the previous call. Omit it to start from now (empty page plus a cursor)."),
@@ -138,7 +140,10 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
     summary: summaryOf(r),
   }));
   const last = rows[rows.length - 1];
-  return { events, cursor: last ? encodeCursor(last.occurred_at, last.id) : (cursor ?? "") };
+  return {
+    events,
+    cursor: last ? encodeCursor(last.occurred_at, last.id) : (cursor ?? encodeCursor(START_CURSOR_AT, NIL_UUID)),
+  };
 }
 
 const tool: ToolModule = {

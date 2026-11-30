@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 vi.mock('../../db', () => ({ query: vi.fn() }))
 
-import { resolveServiceSession } from '../service-token'
+import { INTERNAL_SECRET_HEADER, internalApiSecret, resolveInternalSession, resolveServiceSession } from '../service-token'
 import { query } from '../../db'
 
 const mockQuery = vi.mocked(query)
@@ -27,7 +27,7 @@ afterEach(() => {
 describe('resolveServiceSession', () => {
   it('returns the owner session for the correct token', async () => {
     const s = await resolveServiceSession(req(), 'trace-1')
-    expect(s).toEqual({ userId: 'u-1', accountId: 'a-1', role: 'owner', traceId: 'trace-1' })
+    expect(s).toEqual({ userId: 'u-1', accountId: 'a-1', role: 'owner', traceId: 'trace-1', client: 'dovetails-os' })
   })
 
   it('returns null for a wrong token (including different length)', async () => {
@@ -81,5 +81,40 @@ describe('resolveServiceSession', () => {
     await expect(resolveServiceSession(req(), 't')).rejects.toThrow()
     mockQuery.mockResolvedValue([OWNER, { ...OWNER, id: 'u-2' }])
     await expect(resolveServiceSession(req(), 't')).rejects.toThrow('ambiguous')
+  })
+})
+
+describe('resolveInternalSession (MCP write tools over loopback)', () => {
+  const ok = () => ({ [INTERNAL_SECRET_HEADER]: internalApiSecret(), 'x-mcp-client': 'claude' })
+
+  it('is one random 64-hex secret per process, shared through globalThis', () => {
+    expect(internalApiSecret()).toMatch(/^[0-9a-f]{64}$/)
+    expect(internalApiSecret()).toBe(internalApiSecret())
+    expect((globalThis as Record<symbol, unknown>)[Symbol.for('ai-fsm.internal-api-secret')]).toBe(internalApiSecret())
+  })
+
+  it('resolves the owner with the caller client for the secret on a loopback request', async () => {
+    const s = await resolveInternalSession(req(ok()), 't-1')
+    expect(s).toEqual({ userId: 'u-1', accountId: 'a-1', role: 'owner', traceId: 't-1', client: 'claude' })
+    const viaNext = await resolveInternalSession(req({ ...ok(), 'x-forwarded-for': '::ffff:127.0.0.1' }), 't')
+    expect(viaNext?.client).toBe('claude')
+  })
+
+  it('refuses the DovetailsOS service token, a wrong secret, or no secret', async () => {
+    expect(await resolveInternalSession(req({ authorization: `Bearer ${TOKEN}` }), 't')).toBeNull()
+    expect(await resolveInternalSession(req({ [INTERNAL_SECRET_HEADER]: TOKEN, 'x-mcp-client': 'x' }), 't')).toBeNull()
+    expect(await resolveInternalSession(req({ [INTERNAL_SECRET_HEADER]: '', 'x-mcp-client': 'x' }), 't')).toBeNull()
+    expect(mockQuery).not.toHaveBeenCalled()
+  })
+
+  it('refuses the secret on a request that came through the tunnel', async () => {
+    expect(await resolveInternalSession(req({ ...ok(), 'cf-connecting-ip': '203.0.113.9' }), 't')).toBeNull()
+    expect(await resolveInternalSession(req({ ...ok(), 'x-forwarded-for': '203.0.113.9' }), 't')).toBeNull()
+    expect(await resolveInternalSession(req({ ...ok(), 'x-forwarded-for': '127.0.0.1, 203.0.113.9' }), 't')).toBeNull()
+  })
+
+  it('requires a valid client name', async () => {
+    expect(await resolveInternalSession(req({ [INTERNAL_SECRET_HEADER]: internalApiSecret() }), 't')).toBeNull()
+    expect(await resolveInternalSession(req({ ...ok(), 'x-mcp-client': 'Bad Name' }), 't')).toBeNull()
   })
 })

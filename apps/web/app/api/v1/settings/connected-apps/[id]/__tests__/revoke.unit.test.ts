@@ -3,12 +3,12 @@ import { NextRequest } from "next/server";
 
 const APP_ID = "0a12810a-98ee-49aa-9cb2-404a35afc8ac";
 const { session, revokeConnectedApp } = vi.hoisted(() => ({
-  session: { current: null as null | { userId: string; accountId: string; role: string } },
+  session: { current: null as null | { userId: string; accountId: string; role: string; client?: string } },
   revokeConnectedApp: vi.fn(async () => true),
 }));
 
 vi.mock("@/lib/auth/session", () => ({ getSession: async () => session.current }));
-vi.mock("@/lib/auth/service-token", () => ({ resolveServiceSession: async () => null }));
+vi.mock("@/lib/auth/service-token", () => ({ resolveInternalSession: async () => null }));
 vi.mock("@/lib/mcp/oauth/store", () => ({ revokeConnectedApp }));
 
 import { DELETE } from "../route";
@@ -26,6 +26,12 @@ describe("DELETE /api/v1/settings/connected-apps/[id]", () => {
       session.current = { userId: "u", accountId: "a", role };
       expect((await del()).status).toBe(403);
     }
+    expect(revokeConnectedApp).not.toHaveBeenCalled();
+  });
+
+  it("refuses an MCP caller session even with role owner", async () => {
+    session.current = { userId: "u", accountId: "a", role: "owner", client: "dovetails-os" };
+    expect((await del()).status).toBe(403);
     expect(revokeConnectedApp).not.toHaveBeenCalled();
   });
 

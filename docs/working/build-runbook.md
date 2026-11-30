@@ -485,6 +485,19 @@ Rules for every step: no tool writes SQL to business tables, no tool sends
 anything to a customer, write tools are `destructiveHint: true` and record
 `audit_log.client` (`trace_id` stays a uuid).
 
+Rollback note: before rolling ai-fsm back below 61e0dde5 (TASK-261, migration
+226), open each visit DovetailsOS or a connector app booked that is still held
+(`SELECT id FROM visits WHERE customer_notices_held`) and confirm or cancel it.
+Older code does not read the hold, so its worker would send those customers
+the booking confirmation and reminder unchecked.
+
+Review fixes (branch `fix/dovetails-os-review`): the service token is no longer
+an `/api/v1` login (write tools use a per-process loopback secret); internal
+tool failures carry `code: "INTERNAL"`; the bulk visits route holds MCP
+bookings; price-book edits are owner-only; migration 227 indexes the
+`events_since` feeds. Deploy order: this ai-fsm change first, then DovetailsOS
+v1 (which also works against the older endpoint).
+
 ### Track J: second audit fixes (G10)
 
 Owner decisions 2026-11-25 (second audit): automated email has never been

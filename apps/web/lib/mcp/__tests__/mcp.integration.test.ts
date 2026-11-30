@@ -331,7 +331,7 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     try {
       const result = await client.callTool({ name: "get_client_summary", arguments: { client_id: kimB } });
       expect(result.isError).toBe(true);
-      expect(textOf(result)).toEqual({ error: `No customer found with id ${kimB}` });
+      expect(textOf(result)).toEqual({ error: `No customer found with id ${kimB}`, code: "TOOL_ERROR" });
     } finally {
       await client.close();
     }
@@ -406,7 +406,7 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
   it("get_visit on another account's visit is a not-found tool error", async () => {
     const r = await call("get_visit", { visit_id: visitB });
     expect(r.isError).toBe(true);
-    expect(r.body).toEqual({ error: `No visit found with id ${visitB}` });
+    expect(r.body).toEqual({ error: `No visit found with id ${visitB}`, code: "TOOL_ERROR" });
   });
 
   it("search_price_book finds shared services with cents", async () => {
@@ -438,7 +438,7 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     expect(r.body.communications.map((c: any) => c.body_preview)).toEqual(["new text", "old text"]);
     const other = await call("get_client_communications", { client_id: kimB });
     expect(other.isError).toBe(true);
-    expect(other.body).toEqual({ error: `No customer found with id ${kimB}` });
+    expect(other.body).toEqual({ error: `No customer found with id ${kimB}`, code: "TOOL_ERROR" });
   });
 
   it("search_job_outcomes: estimate 4h vs tracked 6h, materials, exclusions, filters, other account hidden", async () => {

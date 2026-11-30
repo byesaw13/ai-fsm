@@ -36,11 +36,13 @@ import { POST as MCP_POST } from "../../../app/api/mcp/route";
 import { POST as ESTIMATES_POST } from "../../../app/api/v1/estimates/route";
 import { GET as ESTIMATE_GET, PATCH as ESTIMATE_PATCH } from "../../../app/api/v1/estimates/[id]/route";
 import { POST as VISITS_POST } from "../../../app/api/v1/jobs/[id]/visits/route";
+import { POST as BULK_VISITS_POST } from "../../../app/api/v1/jobs/[id]/visits/bulk/route";
 import { PATCH as PRICING_PATCH } from "../../../app/api/v1/pricing/settings/route";
 import { PATCH as PRICE_BOOK_PATCH } from "../../../app/api/v1/price-book/[id]/route";
 import { POST as NOTES_POST } from "../../../app/api/v1/properties/[id]/notes/route";
 import { POST as RELEASE_NOTICES_POST } from "../../../app/api/v1/visits/[id]/release-notices/route";
 import { createSession } from "../../auth/session";
+import { INTERNAL_SECRET_HEADER, internalApiSecret } from "../../auth/service-token";
 import createDraftEstimateTool from "../tools/write/create-draft-estimate";
 import { getPool } from "../../db";
 import { rowToPricingSettings } from "../../pricing/settings";
@@ -69,10 +71,18 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
 /** Every loopback request a write tool made (method, path, client header). */
 const internalCalls: Array<{ method: string; path: string; client: string | null }> = [];
 
+/** When set, the next loopback call answers this 5xx instead of running the route. */
+const loopbackFault = { status: 0 };
+
 /** callInternalApi's loopback fetch, dispatched to the real route handlers. */
 async function loopbackFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const raw = input instanceof Request ? input : new Request(input, init);
   if (new URL(raw.url).origin !== "http://127.0.0.1:3000") throw new Error(`unexpected fetch ${raw.url}`);
+  if (loopbackFault.status) {
+    const status = loopbackFault.status;
+    loopbackFault.status = 0;
+    return Response.json({ error: { message: "database is down" } }, { status });
+  }
   const req = new NextRequest(raw);
   internalCalls.push({ method: req.method, path: req.nextUrl.pathname, client: req.headers.get("x-mcp-client") });
   const route = ROUTES.find(([m, re]) => m === req.method && re.test(req.nextUrl.pathname));
@@ -471,8 +481,14 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
   it("only a signed-in owner releases the hold; app-booked visits are never held", async () => {
     const releaseReq = (headers: Record<string, string>) =>
       new NextRequest(`http://localhost/api/v1/visits/${bookedVisit}/release-notices`, { method: "POST", headers });
+    // The raw DovetailsOS service token is not an /api/v1 login at all.
     const service = await RELEASE_NOTICES_POST(releaseReq({ authorization: `Bearer ${TOKEN}`, "x-mcp-client": CLIENT }));
-    expect(service.status).toBe(403);
+    expect(service.status).toBe(401);
+    // An MCP write tool's loopback session (it always names a client) is refused.
+    const internal = await RELEASE_NOTICES_POST(
+      releaseReq({ [INTERNAL_SECRET_HEADER]: internalApiSecret(), "x-mcp-client": CLIENT }),
+    );
+    expect(internal.status).toBe(403);
     expect((await admin.query("SELECT customer_notices_held FROM visits WHERE id = $1", [bookedVisit])).rows[0])
       .toEqual({ customer_notices_held: true });
 
@@ -506,6 +522,50 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     }
   });
 
+  it("the raw service token is 401 on /api/v1 write routes and creates nothing", async () => {
+    const count = async () =>
+      Number((await admin.query("SELECT count(*) FROM estimates WHERE account_id = $1", [accountA])).rows[0].count);
+    const before = await count();
+    for (const headers of [
+      { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      { authorization: `Bearer ${TOKEN}`, "x-mcp-client": "dovetails-os", "content-type": "application/json" },
+    ]) {
+      const res = await ESTIMATES_POST(
+        new NextRequest("http://localhost/api/v1/estimates", { method: "POST", headers, body: JSON.stringify({ client_id: clientA }) }),
+      );
+      expect(res.status).toBe(401);
+    }
+    expect(await count()).toBe(before);
+  });
+
+  it("the bulk visits route holds customer notices for an MCP caller session", async () => {
+    const start = new Date(Date.now() + 9 * 86400_000);
+    const day = (offset: number) => ({
+      scheduled_start: new Date(start.getTime() + offset * 86400_000).toISOString(),
+      scheduled_end: new Date(start.getTime() + offset * 86400_000 + 3600_000).toISOString(),
+    });
+    const res = await BULK_VISITS_POST(
+      new NextRequest(`http://localhost/api/v1/jobs/${jobA}/visits/bulk`, {
+        method: "POST",
+        headers: { [INTERNAL_SECRET_HEADER]: internalApiSecret(), "x-mcp-client": CLIENT, "content-type": "application/json" },
+        body: JSON.stringify({ visit_type: "sales_walkthrough", days: [day(0), day(1)] }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    const ids = ((await res.json()).data.visits as Array<{ id: string }>).map((v) => v.id);
+    expect(ids).toHaveLength(2);
+    const { rows } = await admin.query("SELECT customer_notices_held FROM visits WHERE id = ANY($1::uuid[])", [ids]);
+    expect(rows).toEqual([{ customer_notices_held: true }, { customer_notices_held: true }]);
+  });
+
+  it("an internal route failure comes back as an isError marked code INTERNAL", async () => {
+    loopbackFault.status = 500;
+    const r = await call("create_draft_estimate", { client_id: clientA });
+    expect(r.isError).toBe(true);
+    expect(r.body).toMatchObject({ code: "INTERNAL", error: expect.stringMatching(/^Internal error \(traceId /) });
+    expect(JSON.stringify(r.body)).not.toMatch(/database is down/);
+  });
+
   it("update_pricing_setting changes the setting through PATCH /api/v1/pricing/settings", async () => {
     const r = await call("update_pricing_setting", { minimum_service_fee_cents: 17500 });
     expect(r.isError).toBe(false);
@@ -521,6 +581,30 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     const bad = await call("update_pricing_setting", { labor_billing_cents_per_hour: 1000 });
     expect(bad.isError).toBe(true);
     expect(bad.body.error).toMatch(/Billing rate must be at least the cost/);
+  });
+
+  it("PATCH /api/v1/price-book/[id] is owner-only (the book is shared across accounts)", async () => {
+    const adminUser = randomUUID();
+    await admin.query(
+      `INSERT INTO users (id, account_id, email, full_name, password_hash, role)
+       VALUES ($1, $2, $3, 'Write admin', 'x', 'admin')`,
+      [adminUser, accountA, `write-admin-${randomUUID()}@test.invalid`],
+    );
+    cookieSession.token = await createSession({ userId: adminUser, accountId: accountA, role: "admin" });
+    try {
+      const res = await PRICE_BOOK_PATCH(
+        new NextRequest(`http://localhost/api/v1/price-book/${priceBookId}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: "admin edit" }),
+        }),
+      );
+      expect(res.status).toBe(403);
+    } finally {
+      cookieSession.token = undefined;
+    }
+    const { rows } = await admin.query("SELECT name FROM price_book WHERE id = $1", [priceBookId]);
+    expect(rows[0].name).not.toBe("admin edit");
   });
 
   it("update_price_book_item edits a service through the new PATCH /api/v1/price-book/[id]", async () => {
