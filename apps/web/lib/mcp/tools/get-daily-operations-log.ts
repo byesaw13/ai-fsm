@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Executor, Session, ToolModule } from "./types";
-import { businessToday } from "@/lib/operations/business-day";
+import { BUSINESS_TIMEZONE, businessToday } from "@/lib/operations/business-day";
 import { durationMinutes, money, READ_ONLY } from "./shared";
 
 const inputShape = {
@@ -57,18 +57,18 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
          FROM visits v
          JOIN jobs j ON j.id = v.job_id
          JOIN clients c ON c.id = j.client_id
-        WHERE v.account_id = $1 AND v.scheduled_start::date = $2
+        WHERE v.account_id = $1 AND (v.scheduled_start AT TIME ZONE $3)::date = $2
         ORDER BY v.scheduled_start`,
-      [acct, day],
+      [acct, day, BUSINESS_TIMEZONE],
     ),
     exec.query<PaymentRow>(
       `SELECT p.amount_cents, p.method, p.payment_type, i.invoice_number, c.name AS client_name
          FROM payments p
          JOIN invoices i ON i.id = p.invoice_id
          JOIN clients c ON c.id = i.client_id
-        WHERE p.account_id = $1 AND p.status = 'paid' AND p.received_at::date = $2
+        WHERE p.account_id = $1 AND p.status = 'paid' AND (p.received_at AT TIME ZONE $3)::date = $2
         ORDER BY p.received_at`,
-      [acct, day],
+      [acct, day, BUSINESS_TIMEZONE],
     ),
   ]);
 

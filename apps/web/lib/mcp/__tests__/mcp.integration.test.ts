@@ -378,6 +378,31 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     expect(JSON.stringify(body.media)).not.toMatch(/base64|data:/);
   });
 
+  it("get_daily_operations_log buckets a 21:00 America/New_York visit on its own day, not the next UTC day", async () => {
+    const job = (
+      await admin.query<{ id: string }>(
+        "SELECT id FROM jobs WHERE account_id = $1 AND title = 'Kitchen refresh'",
+        [accountA],
+      )
+    ).rows[0].id;
+    // 2031-07-15 21:00 EDT == 2031-07-16 01:00 UTC.
+    const evening = (
+      await admin.query<{ id: string }>(
+        `INSERT INTO visits (account_id, job_id, visit_type, scheduled_start, scheduled_end)
+         VALUES ($1, $2, 'sales_walkthrough', '2031-07-15 21:00 America/New_York', '2031-07-15 22:00 America/New_York')
+         RETURNING id`,
+        [accountA, job],
+      )
+    ).rows[0].id;
+    const ids = async (date: string) => {
+      const { isError, body } = await call("get_daily_operations_log", { date });
+      expect(isError).toBe(false);
+      return (body.visits.entries as Array<{ id: string }>).map((v) => v.id);
+    };
+    expect(await ids("2031-07-15")).toContain(evening);
+    expect(await ids("2031-07-16")).not.toContain(evening);
+  });
+
   it("get_visit on another account's visit is a not-found tool error", async () => {
     const r = await call("get_visit", { visit_id: visitB });
     expect(r.isError).toBe(true);
