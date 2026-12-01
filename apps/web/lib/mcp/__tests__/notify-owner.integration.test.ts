@@ -69,7 +69,7 @@ describe.skipIf(!enabled)("notify_owner (ai_fsm_web role)", () => {
   const tech = randomUUID();
   const email = `notify-${randomUUID()}@test.invalid`;
   const savedEnv = { ...process.env };
-  const good = { title: "Quote due", body: "Pat's porch quote is due tomorrow.", url: "/app/estimates" };
+  const good = { title: "Quote due", body: "Pat's porch quote is due tomorrow.", message_id: randomUUID() };
 
   beforeAll(async () => {
     await admin.query("INSERT INTO accounts (id, name) VALUES ($1, 'Notify IT')", [account]);
@@ -107,7 +107,7 @@ describe.skipIf(!enabled)("notify_owner (ai_fsm_web role)", () => {
     expect(pushed.calls).toHaveLength(1);
     expect(pushed.calls[0].accountId).toBe(account);
     expect([...pushed.calls[0].userIds].sort()).toEqual([owner, owner2].sort());
-    expect(pushed.calls[0].input).toEqual(good);
+    expect(pushed.calls[0].input).toEqual({ title: good.title, body: good.body, url: `/os?m=${good.message_id}` });
   });
 
   it("writes an owner_push audit row attributed to dovetails-os", async () => {
@@ -120,7 +120,7 @@ describe.skipIf(!enabled)("notify_owner (ai_fsm_web role)", () => {
     for (const row of rows) {
       expect(row.client).toBe("dovetails-os");
       expect(row.actor_id).toBe(owner);
-      expect(row.new_value).toEqual({ title: good.title, recipients: 2 });
+      expect(row.new_value).toEqual({ title: good.title, owners: 2 });
     }
   });
 
@@ -131,20 +131,61 @@ describe.skipIf(!enabled)("notify_owner (ai_fsm_web role)", () => {
     expect(pushed.calls).toHaveLength(0);
   });
 
-  it("rejects a body over 180 characters and a url that is neither path nor https", async () => {
+  it("rejects a body over 180 characters, a missing message_id and a free url", async () => {
     expect((await call({ ...good, body: "x".repeat(181) })).isError).toBe(true);
-    expect((await call({ ...good, url: "http://insecure.example" })).isError).toBe(true);
-    expect((await call({ ...good, url: "javascript:alert(1)" })).isError).toBe(true);
+    expect((await call({ ...good, message_id: "not-a-uuid" })).isError).toBe(true);
+    expect((await call({ title: good.title, body: good.body })).isError).toBe(true);
     expect(pushed.calls).toHaveLength(0);
   });
 
-  it("refuses a connector client such as claude, with no push and no audit row", async () => {
+  it("refuses a connector client such as claude (tool not listed for it), with no push and no audit row", async () => {
     const before = (await admin.query("SELECT count(*)::int AS n FROM audit_log WHERE account_id = $1 AND entity_type = 'owner_push'", [account])).rows[0].n;
     const r = await call(good, "claude");
     expect(r.isError).toBe(true);
-    expect(r.body.error).toMatch(/only available to the DovetailsOS service/);
+    expect(r.body.error).toMatch(/notify_owner/) /* not listed for this client */;
     expect(pushed.calls).toHaveLength(0);
     const after = (await admin.query("SELECT count(*)::int AS n FROM audit_log WHERE account_id = $1 AND entity_type = 'owner_push'", [account])).rows[0].n;
     expect(after).toBe(before);
+  });
+
+  it("caps at 3 per 10 minutes", async () => {
+    await admin.query("DELETE FROM audit_log WHERE account_id = $1", [account]);
+    for (let i = 0; i < 3; i++) expect((await call(good)).isError).toBe(false);
+    pushed.calls.length = 0;
+    const r = await call(good);
+    expect(r.isError).toBe(true);
+    expect(r.body.error).toMatch(/3 per 10 minutes/);
+    expect(pushed.calls).toHaveLength(0);
+  });
+
+  it("caps at 24 per day", async () => {
+    await admin.query("DELETE FROM audit_log WHERE account_id = $1", [account]);
+    for (let i = 0; i < 24; i++) {
+      await admin.query(
+        `INSERT INTO audit_log (account_id, entity_type, entity_id, action, actor_id, client, created_at)
+         VALUES ($1, 'owner_push', $2, 'insert', $3, 'dovetails-os', now() - interval '2 hours')`,
+        [account, randomUUID(), owner],
+      );
+    }
+    const r = await call(good);
+    expect(r.isError).toBe(true);
+    expect(r.body.error).toMatch(/24 per day/);
+    expect(pushed.calls).toHaveLength(0);
+  });
+
+  it("is not listed for a connector client", async () => {
+    const list = async (client?: string) => {
+      const headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` };
+      if (client) headers["x-mcp-client"] = client;
+      const c = new Client({ name: "list-it", version: "0.0.0" });
+      await c.connect(new StreamableHTTPClientTransport(new URL(URL_MCP), { fetch: mcpFetch, requestInit: { headers } }));
+      try {
+        return (await c.listTools()).tools.map((t) => t.name);
+      } finally {
+        await c.close();
+      }
+    };
+    expect(await list()).toContain("notify_owner");
+    expect(await list("claude")).not.toContain("notify_owner");
   });
 });

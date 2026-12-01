@@ -56,6 +56,8 @@ export interface WriteToolModule {
  */
 export interface PushToolModule {
   kind: "push";
+  /** Session clients that may see and call this tool. */
+  clients: string[];
   name: string;
   title: string;
   description: string;

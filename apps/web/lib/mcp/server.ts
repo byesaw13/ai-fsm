@@ -61,6 +61,8 @@ export function toolErrorBody(
 export function createMcpServer(session: Session): McpServer {
   const server = new McpServer({ name: "dovetails-fsm", version: "0.1.0" });
   for (const tool of tools) {
+    // Push tools are listed only to the clients allowed to call them.
+    if (tool.kind === "push" && !tool.clients.includes(session.client ?? "")) continue;
     server.registerTool(
       tool.name,
       {

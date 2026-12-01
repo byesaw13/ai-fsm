@@ -86,6 +86,29 @@ const schema = z.object({
       .transform((v) => new URL(v).origin)
       .optional(),
   ),
+  /**
+   * Public origin of DovetailsOS (the owner's page), no path. /os redirects
+   * the owner here from a phone nudge. Unset = /os answers 503.
+   */
+  DOVETAILS_OS_PUBLIC_URL: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z
+      .string()
+      .url()
+      .refine((v) => {
+        const u = new URL(v);
+        return (
+          (u.protocol === "https:" || u.protocol === "http:") &&
+          (u.pathname === "/" || u.pathname === "") &&
+          !u.search &&
+          !u.hash &&
+          !u.username &&
+          !u.password
+        );
+      }, "DOVETAILS_OS_PUBLIC_URL must be an http(s) origin with no path, e.g. https://os.example.com")
+      .transform((v) => new URL(v).origin)
+      .optional(),
+  ),
 });
 
 let cachedEnv: ReturnType<typeof schema.parse> | null = null;

@@ -52,8 +52,9 @@ describe("tool registry", () => {
     }
   });
 
-  it("notify_owner is not destructive or idempotent and only reaches owners", () => {
+  it("notify_owner is neither destructive nor idempotent and is limited to the dovetails-os client", () => {
     expect(pushTools[0].annotations).toEqual({ destructiveHint: false, idempotentHint: false });
+    expect(pushTools[0].clients).toEqual(["dovetails-os"]);
   });
 
   it("no write tool targets a route that sends to a customer", () => {

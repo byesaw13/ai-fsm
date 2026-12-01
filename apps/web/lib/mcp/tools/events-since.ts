@@ -9,7 +9,9 @@ import { READ_ONLY } from "./shared";
  *     row attention_events also recorded (same type and entity), so one estimate
  *     response or payment is one event
  *   - communications_log, both directions: inbound texts, calls and emails from
- *     customers (text_in for texts), and outbound texts and calls (text_out)
+ *     customers (text_in for texts), and outbound texts and calls the owner's
+ *     team made by hand (text_out: sms/phone only, initiated_by set, not failed;
+ *     automated reminders, emails and estimate sends are left out)
  *
  * Rows become visible only after SETTLE_SECONDS: created_at is the writer's
  * transaction start, so a slow transaction can commit a row older than one
@@ -125,7 +127,10 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
               COALESCE(c.client_id, c.booking_request_id, c.visit_id, c.job_id, c.id),
               c.body_preview, NULL, c.channel
          FROM communications_log c
-        WHERE c.account_id = $1 AND c.direction IN ('inbound', 'outbound')
+        WHERE c.account_id = $1
+          AND (c.direction = 'inbound'
+               OR (c.direction = 'outbound' AND c.channel IN ('sms', 'phone')
+                   AND c.initiated_by IS NOT NULL AND c.outcome <> 'failed'))
      )
      SELECT id::text, to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS occurred_at,
             source, event_type, entity_type, entity_id::text, summary, visit_type, channel
@@ -155,7 +160,7 @@ const tool: ToolModule = {
   name: "events_since",
   title: "Events since cursor",
   description:
-    "New activity, oldest first: texts and calls in and out, visits and walkthroughs closed, estimates approved or declined, and other account events. Pass back the returned cursor to get only newer events.",
+    "New activity, oldest first: texts and calls in, texts and calls the team sent by hand (text_out; automated sends and emails are not included), visits and walkthroughs closed, estimates approved or declined, and other account events. Pass back the returned cursor to get only newer events.",
   inputShape,
   annotations: READ_ONLY,
   run,
