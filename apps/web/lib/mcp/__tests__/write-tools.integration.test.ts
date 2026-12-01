@@ -223,7 +223,7 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     await admin.query(
       `INSERT INTO communications_log (account_id, client_id, channel, direction, outcome, body_preview, created_at)
        VALUES ($1, $2, 'sms', 'inbound', 'received', 'Can you look at my porch?', now() - interval '90 seconds'),
-              ($1, $2, 'sms', 'outbound', 'sent', 'outbound decoy', now() - interval '80 seconds'),
+              ($1, $2, 'sms', 'outbound', 'sent', 'outbound reply', now() - interval '80 seconds'),
               ($3, $4, 'sms', 'inbound', 'received', 'other account', now() - interval '70 seconds')`,
       [accountA, clientA, accountB, clientB],
     );
@@ -279,16 +279,21 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     const first = await call("events_since", { from_start: true });
     expect(first.isError).toBe(false);
     expect(first.body.events.map((e: any) => e.kind)).toEqual([
-      "estimate_responded", "text_in", "walkthrough_closed", "other", "other",
+      "estimate_responded", "text_in", "text_out", "walkthrough_closed", "other", "other",
     ]);
     expect(first.body.events[1]).toMatchObject({
       entity: { type: "client", id: clientA },
       summary: "Inbound sms: Can you look at my porch?",
     });
-    expect(first.body.events[2].entity).toEqual({ type: "visit", id: walkVisit });
+    expect(first.body.events[2]).toMatchObject({
+      kind: "text_out",
+      entity: { type: "client", id: clientA },
+      summary: "Outbound sms: outbound reply",
+    });
+    expect(first.body.events[3].entity).toEqual({ type: "visit", id: walkVisit });
     // invoice.paid in both tables is one event; workflow-only invoice.paid is kept.
-    expect(first.body.events[4].entity).toEqual({ type: "invoice", id: invoiceOnlyInWorkflow });
-    expect(JSON.stringify(first.body)).not.toMatch(/other account|outbound decoy/);
+    expect(first.body.events[5].entity).toEqual({ type: "invoice", id: invoiceOnlyInWorkflow });
+    expect(JSON.stringify(first.body)).not.toMatch(/other account/);
 
     const again = await call("events_since", { cursor: first.body.cursor });
     expect(again.body.events).toEqual([]);
@@ -296,7 +301,7 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
 
     const page1 = await call("events_since", { from_start: true, limit: 1 });
     const page2 = await call("events_since", { cursor: page1.body.cursor, limit: 2 });
-    expect(page2.body.events.map((e: any) => e.kind)).toEqual(["text_in", "walkthrough_closed"]);
+    expect(page2.body.events.map((e: any) => e.kind)).toEqual(["text_in", "text_out"]);
 
     const bad = await call("events_since", { cursor: "garbage" });
     expect(bad.isError).toBe(true);

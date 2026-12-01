@@ -1,4 +1,4 @@
-import type { AnyToolModule, ToolModule, WriteToolModule } from "./types";
+import type { AnyToolModule, PushToolModule, ToolModule, WriteToolModule } from "./types";
 import searchClients from "./search-clients";
 import getClientSummary from "./get-client-summary";
 import getInvoiceStatus from "./get-invoice-status";
@@ -24,6 +24,7 @@ import bookVisit from "./write/book-visit";
 import updatePricingSetting from "./write/update-pricing-setting";
 import updatePriceBookItem from "./write/update-price-book-item";
 import addNote from "./write/add-note";
+import notifyOwner from "./write/notify-owner";
 
 /** Read-only tools: run in a read-only, RLS-scoped transaction. */
 export const readTools: ToolModule[] = [
@@ -58,7 +59,10 @@ export const writeTools: WriteToolModule[] = [
   addNote,
 ];
 
-/** Every tool exposed by the server, in a stable order. */
-export const tools: AnyToolModule[] = [...readTools, ...writeTools];
+/** Push tools: reach owner users only (never a customer); DovetailsOS only. */
+export const pushTools: PushToolModule[] = [notifyOwner];
 
-export type { AnyToolModule, ToolModule, WriteToolModule };
+/** Every tool exposed by the server, in a stable order. */
+export const tools: AnyToolModule[] = [...readTools, ...writeTools, ...pushTools];
+
+export type { AnyToolModule, PushToolModule, ToolModule, WriteToolModule };

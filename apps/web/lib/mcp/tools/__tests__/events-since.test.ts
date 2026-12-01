@@ -14,6 +14,8 @@ describe("events_since helpers", () => {
   it("maps sources to kinds", () => {
     expect(kindOf({ source: "communication", event_type: "communication.inbound", channel: "sms", visit_type: null })).toBe("text_in");
     expect(kindOf({ source: "communication", event_type: "communication.inbound", channel: "phone", visit_type: null })).toBe("other");
+    expect(kindOf({ source: "communication", event_type: "communication.outbound", channel: "sms", visit_type: null })).toBe("text_out");
+    expect(kindOf({ source: "communication", event_type: "communication.outbound", channel: "phone", visit_type: null })).toBe("text_out");
     expect(kindOf({ source: "workflow", event_type: "visit.completed", channel: null, visit_type: "sales_walkthrough" })).toBe("walkthrough_closed");
     expect(kindOf({ source: "workflow", event_type: "visit.completed", channel: null, visit_type: "site_visit" })).toBe("walkthrough_closed");
     expect(kindOf({ source: "workflow", event_type: "visit.completed", channel: null, visit_type: "standard" })).toBe("visit_closed");

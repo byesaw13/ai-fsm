@@ -21,6 +21,8 @@ A sentence the owner saves on a bubble is a row in `map_notes`. Read the notes o
 
 TASK-261 (DovetailsOS connection) sits under the floor on the platform row. It adds `/api/mcp` and `lib/mcp`, and no step on the job path changes what it does. The decision brain is DovetailsOS, outside this repo; this map shows the record. TASK-261 is Done in the backlog index and off the work list (Done comes off the map); the owner's app-connection check is the only open item and lives in the task file and the build runbook. When a Track K step finishes, update the task's status in the backlog index and, while it is still open, its row in `work-items.json` in the same change. Do not mark a `/api/mcp` file unused: the route is reached by external clients, not by imports.
 
+TASK-263 (owner nudges) also sits under the floor on the platform row. It adds the `notify_owner` MCP tool (`lib/mcp/tools/write/notify-owner.ts`) and outbound texts and calls as `text_out` in `events_since`. No step on the job path changes. It is In Progress in the backlog index and has a `work-items.json` row until it is Done.
+
 ## Unused code
 
 Do not delete a source file because it looks unused.

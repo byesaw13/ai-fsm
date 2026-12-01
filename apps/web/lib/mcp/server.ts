@@ -73,7 +73,7 @@ export function createMcpServer(session: Session): McpServer {
         try {
           // Write tools never get a DB handle: they only call /api/v1 routes.
           const result =
-            tool.kind === "write"
+            tool.kind === "write" || tool.kind === "push"
               ? await tool.run(session, args)
               : await withReadOnlySession(session, (exec) => tool.run(exec, session, args));
           return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
