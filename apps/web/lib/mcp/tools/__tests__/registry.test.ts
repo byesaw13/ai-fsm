@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
-import { readTools, tools, writeTools } from "../index";
+import { pushTools, readTools, tools, writeTools } from "../index";
 import { CUSTOMER_SEND_PATH } from "../../internal-api";
 
 const EXPECTED = [
@@ -34,11 +34,14 @@ const EXPECTED_WRITE = [
   "add_note",
 ];
 
+const EXPECTED_PUSH = ["notify_owner"];
+
 describe("tool registry", () => {
-  it("exposes exactly the eighteen read tools and seven write tools", () => {
+  it("exposes exactly the eighteen read tools, seven write tools and notify_owner", () => {
     expect(readTools.map((t) => t.name).sort()).toEqual([...EXPECTED].sort());
     expect(writeTools.map((t) => t.name).sort()).toEqual([...EXPECTED_WRITE].sort());
-    expect(tools.length).toBe(EXPECTED.length + EXPECTED_WRITE.length);
+    expect(pushTools.map((t) => t.name)).toEqual(EXPECTED_PUSH);
+    expect(tools.length).toBe(EXPECTED.length + EXPECTED_WRITE.length + EXPECTED_PUSH.length);
   });
 
   it("read tools are readOnlyHint, write tools destructiveHint", () => {
@@ -47,6 +50,11 @@ describe("tool registry", () => {
       expect(t.kind).toBe("write");
       expect(t.annotations).toEqual({ destructiveHint: true });
     }
+  });
+
+  it("notify_owner is neither destructive nor idempotent and is limited to the dovetails-os client", () => {
+    expect(pushTools[0].annotations).toEqual({ destructiveHint: false, idempotentHint: false });
+    expect(pushTools[0].clients).toEqual(["dovetails-os"]);
   });
 
   it("no write tool targets a route that sends to a customer", () => {

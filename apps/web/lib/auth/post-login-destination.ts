@@ -24,6 +24,10 @@ export function allowlistedPostLoginNext(
   next: string | null | undefined,
 ): string | null {
   if (next === CAPTURE_PATH) return CAPTURE_PATH;
+  // Owner nudge target (TASK-263): /os with one uuid and nothing else.
+  if (typeof next === "string" && /^\/os\?m=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(next)) {
+    return next;
+  }
   if (typeof next === "string" && next.startsWith(`${OAUTH_AUTHORIZE_PATH}?`)) {
     try {
       const url = new URL(next, "http://same-origin.invalid");

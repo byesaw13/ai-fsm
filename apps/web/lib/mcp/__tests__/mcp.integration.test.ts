@@ -57,6 +57,7 @@ const EXPECTED_TOOLS = [
   "list_open_estimates",
   "list_unpaid_invoices",
   "list_visits",
+  "notify_owner",
   "price_estimate",
   "search_clients",
   "search_job_outcomes",
@@ -299,13 +300,14 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     expect((named as Exclude<typeof named, Response>).client).toBe("claude-code");
   });
 
-  it("lists the 18 read tools (readOnlyHint) and 7 write tools (destructiveHint)", async () => {
+  it("lists the 18 read tools (readOnlyHint), 7 write tools (destructiveHint) and notify_owner", async () => {
     const client = await connect(auth);
     try {
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([...EXPECTED_TOOLS].sort());
       for (const t of tools) {
-        if (WRITE_TOOLS.has(t.name)) expect(t.annotations?.destructiveHint).toBe(true);
+        if (t.name === "notify_owner") expect(t.annotations).toMatchObject({ destructiveHint: false, idempotentHint: false });
+        else if (WRITE_TOOLS.has(t.name)) expect(t.annotations?.destructiveHint).toBe(true);
         else expect(t.annotations?.readOnlyHint).toBe(true);
       }
     } finally {

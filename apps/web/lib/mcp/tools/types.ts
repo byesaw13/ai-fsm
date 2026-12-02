@@ -49,7 +49,24 @@ export interface WriteToolModule {
   run(ctx: Session, input: unknown): Promise<unknown>;
 }
 
-export type AnyToolModule = ToolModule | WriteToolModule;
+/**
+ * A push tool: reaches owner users' devices only, never a customer, and is not a
+ * business-record write, so it does not go through /api/v1. `run` may open its own
+ * DB session (for the audit row) and call the push sender.
+ */
+export interface PushToolModule {
+  kind: "push";
+  /** Session clients that may see and call this tool. */
+  clients: string[];
+  name: string;
+  title: string;
+  description: string;
+  inputShape: ZodRawShape;
+  annotations: ToolAnnotations;
+  run(ctx: Session, input: unknown): Promise<unknown>;
+}
+
+export type AnyToolModule = ToolModule | WriteToolModule | PushToolModule;
 
 /**
  * An error the caller may see verbatim (e.g. not found). Any other error is

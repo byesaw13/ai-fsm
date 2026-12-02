@@ -8,7 +8,10 @@ import { READ_ONLY } from "./shared";
  *   - workflow_events (visit completed/scheduled/cancelled, sends, payments) — minus a
  *     row attention_events also recorded (same type and entity), so one estimate
  *     response or payment is one event
- *   - inbound communications_log (texts, calls, emails from customers)
+ *   - communications_log, both directions: inbound texts, calls and emails from
+ *     customers (text_in for texts), and outbound texts and calls the owner's
+ *     team made by hand (text_out: sms/phone only, initiated_by set, not failed;
+ *     automated reminders, emails and estimate sends are left out)
  *
  * Rows become visible only after SETTLE_SECONDS: created_at is the writer's
  * transaction start, so a slow transaction can commit a row older than one
@@ -23,7 +26,7 @@ const SETTLE_SECONDS = 10;
 const WALKTHROUGH_TYPES = ["sales_walkthrough", "site_visit"];
 const COVERED_BY_ATTENTION = ["estimate.approved", "estimate.declined", "invoice.paid"];
 
-export type EventKind = "text_in" | "visit_closed" | "walkthrough_closed" | "estimate_responded" | "other";
+export type EventKind = "text_in" | "text_out" | "visit_closed" | "walkthrough_closed" | "estimate_responded" | "other";
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 /** Cursor before every event: what from_start returns when nothing is retained yet. */
@@ -63,7 +66,10 @@ export function decodeCursor(cursor: string): { occurredAt: string; id: string }
 }
 
 export function kindOf(row: Pick<Row, "source" | "event_type" | "visit_type" | "channel">): EventKind {
-  if (row.source === "communication") return row.channel === "sms" ? "text_in" : "other";
+  if (row.source === "communication") {
+    if (row.event_type === "communication.outbound") return "text_out";
+    return row.channel === "sms" ? "text_in" : "other";
+  }
   if (row.event_type === "estimate.approved" || row.event_type === "estimate.declined") return "estimate_responded";
   if (row.source === "workflow" && row.event_type === "visit.completed") {
     return row.visit_type && WALKTHROUGH_TYPES.includes(row.visit_type) ? "walkthrough_closed" : "visit_closed";
@@ -74,7 +80,8 @@ export function kindOf(row: Pick<Row, "source" | "event_type" | "visit_type" | "
 function summaryOf(row: Row): string {
   if (row.source === "communication") {
     const body = row.summary?.trim();
-    return body ? `Inbound ${row.channel}: ${body}` : `Inbound ${row.channel}`;
+    const dir = row.event_type === "communication.outbound" ? "Outbound" : "Inbound";
+    return body ? `${dir} ${row.channel}: ${body}` : `${dir} ${row.channel}`;
   }
   if (row.summary?.trim()) return row.summary.trim();
   const visit = row.visit_type ? ` (${row.visit_type})` : "";
@@ -111,7 +118,7 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
                  WHERE a2.account_id = w.account_id AND a2.type = w.event_type
                    AND a2.entity_id = w.entity_id))
        UNION ALL
-       SELECT c.id, c.created_at, 'communication', 'communication.inbound',
+       SELECT c.id, c.created_at, 'communication', 'communication.' || c.direction,
               CASE WHEN c.client_id IS NOT NULL THEN 'client'
                    WHEN c.booking_request_id IS NOT NULL THEN 'booking_request'
                    WHEN c.visit_id IS NOT NULL THEN 'visit'
@@ -120,7 +127,10 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
               COALESCE(c.client_id, c.booking_request_id, c.visit_id, c.job_id, c.id),
               c.body_preview, NULL, c.channel
          FROM communications_log c
-        WHERE c.account_id = $1 AND c.direction = 'inbound'
+        WHERE c.account_id = $1
+          AND (c.direction = 'inbound'
+               OR (c.direction = 'outbound' AND c.channel IN ('sms', 'phone')
+                   AND c.initiated_by IS NOT NULL AND c.outcome <> 'failed'))
      )
      SELECT id::text, to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS occurred_at,
             source, event_type, entity_type, entity_id::text, summary, visit_type, channel
@@ -150,7 +160,7 @@ const tool: ToolModule = {
   name: "events_since",
   title: "Events since cursor",
   description:
-    "New activity, oldest first: inbound texts and calls, visits and walkthroughs closed, estimates approved or declined, and other account events. Pass back the returned cursor to get only newer events.",
+    "New activity, oldest first: texts and calls in, texts and calls the team sent by hand (text_out; automated sends and emails are not included), visits and walkthroughs closed, estimates approved or declined, and other account events. Pass back the returned cursor to get only newer events.",
   inputShape,
   annotations: READ_ONLY,
   run,

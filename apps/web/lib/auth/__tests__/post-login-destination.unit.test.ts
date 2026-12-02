@@ -43,6 +43,15 @@ describe("resolvePostLoginHref", () => {
   });
 });
 
+describe("owner nudge next (TASK-263)", () => {
+  const id = "6f1c1d3e-7a4b-4c2d-9e8f-0a1b2c3d4e5f";
+  it("allows /os with one uuid only", () => {
+    expect(resolvePostLoginHref("owner", { next: `/os?m=${id}` })).toBe(`/os?m=${id}`);
+    expect(resolvePostLoginHref("owner", { next: `/os?m=${id}&x=1` })).not.toContain("/os");
+    expect(resolvePostLoginHref("owner", { next: "/os?m=http://evil" })).not.toContain("/os");
+  });
+});
+
 describe("readWorkspaceModeCookie", () => {
   it("returns null for missing or invalid values", () => {
     expect(readWorkspaceModeCookie(null)).toBeNull();

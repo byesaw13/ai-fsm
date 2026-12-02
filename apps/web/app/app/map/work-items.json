@@ -115,5 +115,6 @@
   { "id": "TASK-254", "title": "Print matches the customer's PDF", "branch": "bill", "status": "backlog", "phase": "Phase 3", "fit": "What you print is exactly what the customer was sent." },
   { "id": "TASK-255", "title": "Shared helpers, not copies", "branch": "floor", "status": "progress", "phase": "Cross-cutting", "fit": "Under the floor: one money format and one phone format everywhere." },
   { "id": "TASK-259", "title": "AI features on the current Claude models", "branch": "floor", "status": "progress", "phase": "Cross-cutting", "fit": "Under the floor: estimating, receipts and texts run on newer, cheaper models. Nothing on screen changes." },
-  { "id": "TASK-262", "title": "Owner alert emails always queued", "branch": "floor", "status": "progress", "phase": "Cross-cutting", "fit": "Under the floor: alerts raised outside a transaction now send their owner email instead of being dropped." }
+  { "id": "TASK-262", "title": "Owner alert emails always queued", "branch": "floor", "status": "progress", "phase": "Cross-cutting", "fit": "Under the floor: alerts raised outside a transaction now send their owner email instead of being dropped." },
+  { "id": "TASK-263", "title": "Reminders to your phone from DovetailsOS", "branch": "floor", "status": "progress", "phase": "Phase 5", "fit": "Under the floor: DovetailsOS can send you, and only you, a short reminder, and it can see texts you sent." }
 ]
