@@ -8,10 +8,10 @@ import { READ_ONLY } from "./shared";
  *   - workflow_events (visit completed/scheduled/cancelled, sends, payments) — minus a
  *     row attention_events also recorded (same type and entity), so one estimate
  *     response or payment is one event
- *   - communications_log, both directions: inbound texts, calls and emails from
- *     customers (text_in for texts), and outbound texts and calls the owner's
- *     team made by hand (text_out: sms/phone only, initiated_by set, not failed;
- *     automated reminders, emails and estimate sends are left out)
+ *   - communications_log, both directions: inbound texts, calls and emails
+ *     (text_in, call_in, email_in) and outbound texts, calls and emails a person
+ *     made by hand (text_out, call_out, email_out: initiated_by set, not failed;
+ *     automated reminders and estimate sends are left out). Each carries `comm`.
  *
  * Rows become visible only after SETTLE_SECONDS: created_at is the writer's
  * transaction start, so a slow transaction can commit a row older than one
@@ -26,7 +26,8 @@ const SETTLE_SECONDS = 10;
 const WALKTHROUGH_TYPES = ["sales_walkthrough", "site_visit"];
 const COVERED_BY_ATTENTION = ["estimate.approved", "estimate.declined", "invoice.paid"];
 
-export type EventKind = "text_in" | "text_out" | "visit_closed" | "walkthrough_closed" | "estimate_responded" | "other";
+export type EventKind =
+  | "text_in" | "text_out" | "email_in" | "email_out" | "call_in" | "call_out" | "visit_closed" | "walkthrough_closed" | "estimate_responded" | "other";
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 /** Cursor before every event: what from_start returns when nothing is retained yet. */
@@ -49,6 +50,13 @@ type Row = {
   summary: string | null;
   visit_type: string | null;
   channel: string | null;
+  direction?: string | null;
+  outcome?: string | null;
+  by_person?: boolean | null;
+  counterpart_address?: string | null;
+  thread_ref?: string | null;
+  recipient_address?: string | null;
+  client_id?: string | null;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -67,8 +75,11 @@ export function decodeCursor(cursor: string): { occurredAt: string; id: string }
 
 export function kindOf(row: Pick<Row, "source" | "event_type" | "visit_type" | "channel">): EventKind {
   if (row.source === "communication") {
-    if (row.event_type === "communication.outbound") return "text_out";
-    return row.channel === "sms" ? "text_in" : "other";
+    const out = row.event_type === "communication.outbound";
+    if (row.channel === "sms") return out ? "text_out" : "text_in";
+    if (row.channel === "phone") return out ? "call_out" : "call_in";
+    if (row.channel === "email") return out ? "email_out" : "email_in";
+    return "other";
   }
   if (row.event_type === "estimate.approved" || row.event_type === "estimate.declined") return "estimate_responded";
   if (row.source === "workflow" && row.event_type === "visit.completed") {
@@ -103,12 +114,15 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
     `WITH ev AS (
        SELECT a.id, a.created_at AS occurred_at, 'attention' AS source, a.type AS event_type,
               a.entity_type, a.entity_id, COALESCE(NULLIF(a.summary, ''), a.title) AS summary,
-              NULL::text AS visit_type, NULL::text AS channel
+              NULL::text AS visit_type, NULL::text AS channel,
+              NULL::text AS direction, NULL::text AS outcome, NULL::boolean AS by_person,
+              NULL::text AS counterpart_address, NULL::text AS thread_ref,
+              NULL::text AS recipient_address, NULL::uuid AS client_id
          FROM attention_events a
         WHERE a.account_id = $1
        UNION ALL
        SELECT w.id, w.created_at, 'workflow', w.event_type, w.entity_type, w.entity_id, NULL,
-              v.visit_type, NULL
+              v.visit_type, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL::uuid
          FROM workflow_events w
          LEFT JOIN visits v
            ON w.entity_type = 'visit' AND v.id = w.entity_id AND v.account_id = w.account_id
@@ -125,15 +139,18 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
                    WHEN c.job_id IS NOT NULL THEN 'job'
                    ELSE 'communication' END,
               COALESCE(c.client_id, c.booking_request_id, c.visit_id, c.job_id, c.id),
-              c.body_preview, NULL, c.channel
+              c.body_preview, NULL, c.channel,
+              c.direction, c.outcome, c.initiated_by IS NOT NULL,
+              c.counterpart_address, c.thread_ref, c.recipient_address, c.client_id
          FROM communications_log c
         WHERE c.account_id = $1
           AND (c.direction = 'inbound'
-               OR (c.direction = 'outbound' AND c.channel IN ('sms', 'phone')
+               OR (c.direction = 'outbound' AND c.channel IN ('sms', 'phone', 'email')
                    AND c.initiated_by IS NOT NULL AND c.outcome <> 'failed'))
      )
      SELECT id::text, to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS occurred_at,
-            source, event_type, entity_type, entity_id::text, summary, visit_type, channel
+            source, event_type, entity_type, entity_id::text, summary, visit_type, channel,
+            direction, outcome, by_person, counterpart_address, thread_ref, recipient_address, client_id::text
        FROM ev
       WHERE occurred_at < now() - make_interval(secs => $6)
         AND ($2::timestamptz IS NULL OR (occurred_at, id) > ($2::timestamptz, $3::uuid))
@@ -148,6 +165,18 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
     occurredAt: r.occurred_at,
     entity: { type: r.entity_type, id: r.entity_id },
     summary: summaryOf(r),
+    ...(r.source === "communication" && {
+      comm: {
+        channel: r.channel as "sms" | "phone" | "email",
+        direction: r.direction as "inbound" | "outbound",
+        outcome: r.outcome ?? "",
+        byPerson: r.by_person === true,
+        counterpart: r.counterpart_address ?? null,
+        threadRef: r.thread_ref ?? null,
+        recipient: r.recipient_address ?? null,
+        clientId: r.client_id ?? null,
+      },
+    }),
   }));
   const last = rows[rows.length - 1];
   return {
@@ -160,7 +189,7 @@ const tool: ToolModule = {
   name: "events_since",
   title: "Events since cursor",
   description:
-    "New activity, oldest first: texts and calls in, texts and calls the team sent by hand (text_out; automated sends and emails are not included), visits and walkthroughs closed, estimates approved or declined, and other account events. Pass back the returned cursor to get only newer events.",
+    "New activity, oldest first: texts, calls and emails in (text_in, call_in, email_in; each with a comm block: channel, direction, outcome, byPerson, counterpart, threadRef, recipient, clientId), texts, calls and emails a person sent by hand (text_out, call_out, email_out; automated sends are not included), visits and walkthroughs closed, estimates approved or declined, and other account events. Pass back the returned cursor to get only newer events.",
   inputShape,
   annotations: READ_ONLY,
   run,

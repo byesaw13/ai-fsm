@@ -225,7 +225,7 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
        VALUES ($1, $2, 'sms', 'inbound', 'received', 'Can you look at my porch?', now() - interval '90 seconds', NULL),
               ($1, $2, 'sms', 'outbound', 'sent', 'outbound reply', now() - interval '80 seconds', $5),
               ($1, $2, 'sms', 'outbound', 'sent', 'automated reminder', now() - interval '79 seconds', NULL),
-              ($1, $2, 'email', 'outbound', 'sent', 'outbound email', now() - interval '78 seconds', $5),
+              ($1, $2, 'email', 'outbound', 'sent', 'outbound email', now() - interval '78 seconds', NULL),
               ($1, $2, 'sms', 'outbound', 'failed', 'failed text', now() - interval '77 seconds', $5),
               ($3, $4, 'sms', 'inbound', 'received', 'other account', now() - interval '70 seconds', NULL)`,
       [accountA, clientA, accountB, clientB, ownerA],

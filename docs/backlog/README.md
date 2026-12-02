@@ -103,7 +103,7 @@ tasks in `docs/archive/backlog-done/`.
 
 ## Task index
 
-Next available ID: **TASK-264**. TASK-167, TASK-169 through TASK-172 are held by the customer home record work and are not in this index yet.
+Next available ID: **TASK-265**. TASK-167, TASK-169 through TASK-172 are held by the customer home record work and are not in this index yet.
 
 Wave 0b 2026-08-05 closed 079/080; Wave 0a 2026-08-05 closed false In Progress: 046, 053, 068, 071, 078.
 Truth pass 2026-08-05: fixed ID collisions (ledger/T&M/terms had reused 081–083),
@@ -246,6 +246,7 @@ closed in tests; owner-flow AC still open.
 | TASK-261 | [DovetailsOS connection: MCP endpoint for reads, pricing, events and approved writes](TASK-261-dovetails-os-mcp.md) | 005 | Done |
 | TASK-262 | [Owner alert emails raised outside a transaction are never queued](TASK-262-attention-email-outside-transaction.md) | 005 | In Progress |
 | TASK-263 | [DovetailsOS owner nudges and outbound texts in the events feed](TASK-263-dovetails-os-owner-nudges.md) | 005 | In Progress |
+| TASK-264 | [Gmail sync and email, calls and sender in the events feed](TASK-264-conversations-email.md) | 005 | In Progress |
 | TASK-182 | [On approval, request the deposit and start scheduling](../archive/backlog-done/TASK-182-deposit-request-scheduling.md) | 002 | Done |
 | TASK-001 | Vehicle Mileage Sessions | 001 | Done |
 | TASK-002 | Vehicle Session Recovery | 001 | Done |
