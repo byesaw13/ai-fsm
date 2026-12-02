@@ -84,7 +84,7 @@ export const POST = withAuth(async (request: NextRequest, session: AuthSession) 
       bodyPreview: message,
       outcome: sms.ok ? "sent" : "failed",
       externalId: sms.ok ? sms.messageId : null,
-      initiatedBy: session.userId,
+      initiatedBy: session.userId, isAutomated: true,
     });
     if (!sms.ok) {
       await query(

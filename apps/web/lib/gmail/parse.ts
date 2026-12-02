@@ -17,6 +17,8 @@ export interface GmailRawMessage {
 
 export interface ParsedMessage {
   from: string;
+  /** First Reply-To address, or null. */
+  replyTo: string | null;
   to: string[];
   cc: string[];
   /** Every Delivered-To header (the mailbox and any alias it was routed through). */
@@ -33,13 +35,30 @@ export interface ParsedMessage {
 
 const MAX_BODY = 1000;
 
-/** Drop quoted lines and everything from the "On ... wrote:" header on. */
+const NO_REPLY = /^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|notifications?)(?:[-+._][^@]*)?@/;
+
+/** Where a quoted earlier message starts: Gmail, Outlook and plain "Original Message" forms. */
+function quoteStartsAt(lines: string[], i: number): boolean {
+  const line = lines[i].trim();
+  if (/^On .+ wrote:$/.test(line)) return true;
+  // Gmail wraps a long attribution: "On ... <addr>" then "wrote:" ending the next line.
+  if (/^On .+/.test(line) && /wrote:$/.test(lines[i + 1]?.trim() ?? "")) return true;
+  if (/^-{2,}\s*Original Message\s*-{2,}$/i.test(line)) return true;
+  // Outlook header block: "From:" followed within 4 lines by "Sent:" or "Date:".
+  if (/^From:\s/i.test(line)) {
+    return lines.slice(i + 1, i + 5).some((l) => /^(Sent|Date):\s/i.test(l.trim()));
+  }
+  return false;
+}
+
+/** Drop quoted lines and everything from a quoted-message header on. */
 export function stripQuoted(text: string): string {
+  const lines = text.split(/\r?\n/);
   const out: string[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    if (/^On .+ wrote:\s*$/.test(line.trim())) break;
-    if (line.trimStart().startsWith(">")) continue;
-    out.push(line);
+  for (let i = 0; i < lines.length; i++) {
+    if (quoteStartsAt(lines, i)) break;
+    if (lines[i].trimStart().startsWith(">")) continue;
+    out.push(lines[i]);
   }
   return out.join("\n").trim();
 }
@@ -107,6 +126,7 @@ export function parseMessage(raw: GmailRawMessage): ParsedMessage {
   const from = addresses(h("from"))[0] ?? "";
   return {
     from,
+    replyTo: addresses(h("reply-to"))[0] ?? null,
     to: addresses(h("to")),
     cc: addresses(h("cc")),
     deliveredTo: (headers.get("delivered-to") ?? []).flatMap((v) => addresses(v)),
@@ -119,7 +139,7 @@ export function parseMessage(raw: GmailRawMessage): ParsedMessage {
     bulk:
       h("list-unsubscribe") !== undefined ||
       /^(bulk|list)$/i.test(h("precedence")?.trim() ?? "") ||
-      /^no-?reply@/.test(from),
+      NO_REPLY.test(from),
     automated: h("x-dovetails-automated") === "1",
   };
 }

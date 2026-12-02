@@ -89,7 +89,7 @@ export const POST = withAuth(
             jobId: visit.job_id,
             visitId: id,
             bodyPreview: `On My Way — ${visit.job_title}`,
-            initiatedBy: session.userId,
+            initiatedBy: session.userId, isAutomated: true,
             externalId: emailResult.error ?? null,
           });
           logger.warn("[on-my-way] email send failed", { visitId: id, error: emailResult.error });
@@ -113,7 +113,7 @@ export const POST = withAuth(
           jobId: visit.job_id,
           visitId: id,
           bodyPreview: `On My Way — ${visit.job_title}`,
-          initiatedBy: session.userId,
+          initiatedBy: session.userId, isAutomated: true,
         });
       }
 

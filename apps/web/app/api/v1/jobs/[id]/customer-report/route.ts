@@ -149,7 +149,7 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
       });
       await logCommunication({
         accountId: session.accountId, channel: "email", direction: "outbound", outcome: sent.ok ? "sent" : "failed",
-        clientId: r.clientId, jobId, bodyPreview: `Job report: ${report.title}`, initiatedBy: session.userId,
+        clientId: r.clientId, jobId, bodyPreview: `Job report: ${report.title}`, initiatedBy: session.userId, isAutomated: true,
       });
       if (!sent.ok) return NextResponse.json({ error: { code: "SEND_FAILED", message: sent.error ?? "Email failed" } }, { status: 502 });
       return NextResponse.json({ sent: "email" });
@@ -164,7 +164,7 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
     await logOutboundSms({
       phone,
       accountId: session.accountId, clientId: r.clientId, jobId, bodyPreview: message,
-      outcome: sent.ok ? "sent" : "failed", initiatedBy: session.userId,
+      outcome: sent.ok ? "sent" : "failed", initiatedBy: session.userId, isAutomated: true,
     });
     if (!sent.ok) return NextResponse.json({ error: { code: "SEND_FAILED", message: sent.error } }, { status: 502 });
     return NextResponse.json({ sent: "sms" });

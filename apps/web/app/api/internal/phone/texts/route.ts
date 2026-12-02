@@ -1,6 +1,6 @@
 /**
  * POST /api/internal/phone/texts — texts the owner typed in the phone's own
- * Messages app (TASK-260). Kept only for customers' numbers. Customer texts
+ * Messages app (TASK-260). Kept for customers' numbers and recent new leads. Customer texts
  * coming in use /api/internal/sms instead.
  */
 import { NextRequest, NextResponse } from "next/server";

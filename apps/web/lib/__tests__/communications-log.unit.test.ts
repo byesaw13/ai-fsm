@@ -52,6 +52,7 @@ describe("logCommunication", () => {
       "pat@example.test",
       "thread-1",
       "jobs@example.test",
+      false,
     ]);
   });
 
@@ -82,7 +83,28 @@ describe("logCommunication", () => {
       null,
       null,
       null,
+      false,
     ]);
+  });
+
+  it("marks a templated or system send as automated", async () => {
+    mockQuery.mockResolvedValueOnce([{ id: "log-2" }]);
+    await logCommunication({
+      accountId: "account-1",
+      channel: "sms",
+      direction: "outbound",
+      outcome: "sent",
+      initiatedBy: "user-1",
+      isAutomated: true,
+    });
+    expect(mockQuery.mock.calls[0][0]).toContain("is_automated");
+    expect((mockQuery.mock.calls[0][1] as unknown[])[16]).toBe(true);
+  });
+
+  it("leaves logged_at to its default (the write time)", async () => {
+    mockQuery.mockResolvedValueOnce([]);
+    await logCommunication({ accountId: "a", channel: "sms", direction: "inbound", outcome: "received" });
+    expect(mockQuery.mock.calls[0][0]).not.toContain("logged_at");
   });
 
   it("records a call's duration and when it happened", async () => {

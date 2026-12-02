@@ -3,7 +3,8 @@ import { ToolUserError, type Executor, type Session, type ToolModule } from "./t
 import { READ_ONLY } from "./shared";
 
 /**
- * One feed over three sources, oldest first by (occurred_at, id):
+ * One feed over three sources, oldest first by (occurred_at, id), where
+ * occurred_at is when the row was written (the cursor key):
  *   - attention_events (customer opened/approved/declined, payments, requests, missed calls)
  *   - workflow_events (visit completed/scheduled/cancelled, sends, payments) — minus a
  *     row attention_events also recorded (same type and entity), so one estimate
@@ -13,11 +14,20 @@ import { READ_ONLY } from "./shared";
  *     made by hand (text_out, call_out, email_out: initiated_by set, not failed, and for
  *     email only mail from the Gmail sync, i.e. with a thread_ref;
  *     automated reminders and estimate sends are left out). Each carries `comm`.
+ *     byPerson is outbound, initiated_by set and not is_automated (templated
+ *     estimate/invoice/report/on-my-way texts are listed but never byPerson).
  *
- * Rows become visible only after SETTLE_SECONDS: created_at is the writer's
+ * The cursor key is the write time: created_at for attention and workflow
+ * events (always insert time), logged_at for communications. A communication's
+ * created_at is when it really happened and can be back-dated (calls and texts
+ * read from the phone's logs, Gmail mail), so paging on it would skip a row
+ * written after the cursor passed its time. Every event also reports `at`, the
+ * real time it happened (created_at), which is what readers should show.
+ *
+ * Rows become visible only after SETTLE_SECONDS: the write time is the writer's
  * transaction start, so a slow transaction can commit a row older than one
  * already returned. The lag keeps the cursor from skipping it, so an event shows
- * up 10 seconds after it happens at the earliest.
+ * up 10 seconds after it is written at the earliest.
  *
  * With no cursor the call starts at "now" (an empty page and a cursor), so a
  * new reader does not replay history; `from_start: true` replays everything
@@ -43,7 +53,10 @@ const schema = z.object(inputShape);
 
 type Row = {
   id: string;
+  /** Write time: the cursor key. */
   occurred_at: string;
+  /** When it really happened. */
+  at: string;
   source: "attention" | "workflow" | "communication";
   event_type: string;
   entity_type: string;
@@ -113,7 +126,7 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
 
   const { rows } = await exec.query<Row>(
     `WITH ev AS (
-       SELECT a.id, a.created_at AS occurred_at, 'attention' AS source, a.type AS event_type,
+       SELECT a.id, a.created_at AS occurred_at, a.created_at AS at, 'attention' AS source, a.type AS event_type,
               a.entity_type, a.entity_id, COALESCE(NULLIF(a.summary, ''), a.title) AS summary,
               NULL::text AS visit_type, NULL::text AS channel,
               NULL::text AS direction, NULL::text AS outcome, NULL::boolean AS by_person,
@@ -122,7 +135,7 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
          FROM attention_events a
         WHERE a.account_id = $1
        UNION ALL
-       SELECT w.id, w.created_at, 'workflow', w.event_type, w.entity_type, w.entity_id, NULL,
+       SELECT w.id, w.created_at, w.created_at, 'workflow', w.event_type, w.entity_type, w.entity_id, NULL,
               v.visit_type, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL::uuid
          FROM workflow_events w
          LEFT JOIN visits v
@@ -133,7 +146,7 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
                  WHERE a2.account_id = w.account_id AND a2.type = w.event_type
                    AND a2.entity_id = w.entity_id))
        UNION ALL
-       SELECT c.id, c.created_at, 'communication', 'communication.' || c.direction,
+       SELECT c.id, c.logged_at, c.created_at, 'communication', 'communication.' || c.direction,
               CASE WHEN c.client_id IS NOT NULL THEN 'client'
                    WHEN c.booking_request_id IS NOT NULL THEN 'booking_request'
                    WHEN c.visit_id IS NOT NULL THEN 'visit'
@@ -141,7 +154,8 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
                    ELSE 'communication' END,
               COALESCE(c.client_id, c.booking_request_id, c.visit_id, c.job_id, c.id),
               c.body_preview, NULL, c.channel,
-              c.direction, c.outcome, (c.direction = 'outbound' AND c.initiated_by IS NOT NULL),
+              c.direction, c.outcome,
+              (c.direction = 'outbound' AND c.initiated_by IS NOT NULL AND NOT c.is_automated),
               c.counterpart_address, c.thread_ref, c.recipient_address, c.client_id
          FROM communications_log c
         WHERE c.account_id = $1
@@ -151,6 +165,7 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
                    AND (c.channel <> 'email' OR c.thread_ref IS NOT NULL)))
      )
      SELECT id::text, to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS occurred_at,
+            to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at,
             source, event_type, entity_type, entity_id::text, summary, visit_type, channel,
             direction, outcome, by_person, counterpart_address, thread_ref, recipient_address, client_id::text
        FROM ev
@@ -165,6 +180,7 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
     id: r.id,
     kind: kindOf(r),
     occurredAt: r.occurred_at,
+    at: r.at,
     entity: { type: r.entity_type, id: r.entity_id },
     summary: summaryOf(r),
     ...(r.source === "communication" && {
@@ -191,7 +207,7 @@ const tool: ToolModule = {
   name: "events_since",
   title: "Events since cursor",
   description:
-    "New activity, oldest first: texts, calls and emails in (text_in, call_in, email_in; each with a comm block: channel, direction, outcome, byPerson, counterpart, threadRef, recipient, clientId), texts and calls a person sent by hand, and emails Nick sent from Gmail (text_out, call_out, email_out; automated sends and templated estimate or invoice emails are not included), visits and walkthroughs closed, estimates approved or declined, and other account events. Pass back the returned cursor to get only newer events.",
+    "New activity, oldest first by when it was recorded: texts, calls and emails in (text_in, call_in, email_in; each with a comm block: channel, direction, outcome, byPerson, counterpart, threadRef, recipient, clientId), texts and calls a person sent by hand, and emails Nick sent from Gmail (text_out, call_out, email_out; automated sends and templated estimate or invoice emails are not included), visits and walkthroughs closed, estimates approved or declined, and other account events. Each event has occurredAt (when it was recorded; the paging key) and at (when it really happened; use this for display and ordering a conversation: a call or email can be recorded hours after it happened). byPerson is false for templated sends. Pass back the returned cursor to get only newer events.",
   inputShape,
   annotations: READ_ONLY,
   run,

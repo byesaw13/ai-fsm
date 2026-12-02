@@ -79,7 +79,26 @@ describe("events_since run", () => {
     const calls: string[] = [];
     const exec = { query: async (sql: string) => { calls.push(sql); return { rows: [] }; } };
     await run(exec as never, ctx, { from_start: true });
-    expect(calls[0]).toContain("c.direction = 'outbound' AND c.initiated_by IS NOT NULL)");
+    expect(calls[0]).toContain("c.direction = 'outbound' AND c.initiated_by IS NOT NULL AND NOT c.is_automated)");
     expect(calls[0]).toContain("c.thread_ref IS NOT NULL");
+  });
+
+  it("communications page and settle on logged_at, and report created_at as the real time", async () => {
+    const calls: string[] = [];
+    const exec = { query: async (sql: string) => { calls.push(sql); return { rows: [] }; } };
+    await run(exec as never, ctx, { from_start: true });
+    expect(calls[0]).toMatch(/SELECT c\.id, c\.logged_at, c\.created_at,/);
+  });
+
+  it("each event carries the real time in `at`, next to the cursor key occurredAt", async () => {
+    const rows = [
+      { id: "1", occurred_at: "2026-12-01T15:00:00.000000Z", at: "2026-11-30T09:00:00.000000Z", source: "communication",
+        event_type: "communication.inbound", channel: "email", summary: "late mail", entity_type: "communication",
+        entity_id: "1", visit_type: null, direction: "inbound", outcome: "received", by_person: false,
+        counterpart_address: "kim@example.com", thread_ref: "t1", recipient_address: null, client_id: null },
+    ];
+    const out = (await run({ query: async () => ({ rows }) } as never, ctx, { from_start: true })) as { events: any[] };
+    expect(out.events[0].occurredAt).toBe("2026-12-01T15:00:00.000000Z");
+    expect(out.events[0].at).toBe("2026-11-30T09:00:00.000000Z");
   });
 });

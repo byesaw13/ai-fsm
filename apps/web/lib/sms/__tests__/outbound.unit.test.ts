@@ -45,6 +45,19 @@ describe("logOutboundSms", () => {
   });
 });
 
+describe("logOutboundSms automated flag", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("passes isAutomated through, default false", async () => {
+    mockLogCommunication.mockResolvedValue("comm-2");
+    const { logOutboundSms } = await import("../outbound");
+    await logOutboundSms({ accountId: "a", clientId: null, bodyPreview: "x", outcome: "sent", isAutomated: true });
+    await logOutboundSms({ accountId: "a", clientId: null, bodyPreview: "x", outcome: "sent" });
+    expect(mockLogCommunication.mock.calls[0][0].isAutomated).toBe(true);
+    expect(mockLogCommunication.mock.calls[1][0].isAutomated).toBe(false);
+  });
+});
+
 describe("updateOutboundSmsOutcome", () => {
   beforeEach(() => {
     vi.clearAllMocks();

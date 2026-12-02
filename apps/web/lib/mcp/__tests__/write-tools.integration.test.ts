@@ -230,6 +230,11 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
               ($3, $4, 'sms', 'inbound', 'received', 'other account', now() - interval '70 seconds', NULL)`,
       [accountA, clientA, accountB, clientB, ownerA],
     );
+    // Fixture rows stand for messages written back then: events_since pages on logged_at.
+    await admin.query(
+      `UPDATE communications_log SET logged_at = created_at WHERE account_id = ANY($1::uuid[])`,
+      [[accountA, accountB]],
+    );
 
     process.env.DOVETAILS_OS_SERVICE_TOKEN = TOKEN;
     process.env.DOVETAILS_MCP_USER_EMAIL = emailA;

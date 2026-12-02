@@ -47,6 +47,46 @@ describe("stripQuoted", () => {
   it("drops stray quoted lines without a wrote: header", () => {
     expect(stripQuoted("Yes\n> old\nThanks")).toBe("Yes\nThanks");
   });
+
+  it("cuts a Gmail attribution wrapped over two lines", () => {
+    const text = [
+      "Tuesday is fine.",
+      "",
+      "On Tue, Dec 1, 2026 at 9:00 AM Nick Garon <nicolasgaron@mydovetails.com>",
+      "wrote:",
+      "Can you do Tuesday?",
+    ].join("\n");
+    expect(stripQuoted(text)).toBe("Tuesday is fine.");
+  });
+
+  it("cuts an Outlook -----Original Message----- block", () => {
+    const text = ["Thanks, see you then.", "", "-----Original Message-----", "From: Nick", "Old text"].join("\n");
+    expect(stripQuoted(text)).toBe("Thanks, see you then.");
+  });
+
+  it("cuts an Outlook From:/Sent: header block", () => {
+    const text = [
+      "Works for me.",
+      "",
+      "From: Nick Garon <nicolasgaron@mydovetails.com>",
+      "Sent: Tuesday, December 1, 2026 9:00 AM",
+      "To: Pat <pat@example.test>",
+      "Subject: Deck",
+      "Old text",
+    ].join("\n");
+    expect(stripQuoted(text)).toBe("Works for me.");
+  });
+
+  it("cuts a From: block whose Date: line comes within four lines", () => {
+    const text = ["Ok.", "From: Nick <n@x.test>", "To: Pat <p@x.test>", "Cc: a@x.test", "Date: Dec 1", "Old"].join("\n");
+    expect(stripQuoted(text)).toBe("Ok.");
+  });
+
+  it("keeps a From: line that is not a quoted header", () => {
+    expect(stripQuoted("From: the back porch, the step is loose.\nCan you look?")).toBe(
+      "From: the back porch, the step is loose.\nCan you look?",
+    );
+  });
 });
 
 describe("parseMessage", () => {
@@ -101,6 +141,26 @@ describe("parseMessage", () => {
   it("noreply and no-reply senders are bulk", () => {
     expect(parseMessage(raw({ text: "x", headers: { From: "noreply@shop.test" } })).bulk).toBe(true);
     expect(parseMessage(raw({ text: "x", headers: { From: "No-Reply <no-reply@shop.test>" } })).bulk).toBe(true);
+  });
+
+  it.each([
+    "donotreply@shop.test",
+    "do-not-reply@shop.test",
+    "no_reply@shop.test",
+    "noreply-billing@shop.test",
+    "notifications@shop.test",
+    "notification@shop.test",
+  ])("%s is bulk", (from) => {
+    expect(parseMessage(raw({ text: "x", headers: { From: from } })).bulk).toBe(true);
+  });
+
+  it("an ordinary person's address is not bulk", () => {
+    expect(parseMessage(raw({ text: "x", headers: { From: "noreen@example.test" } })).bulk).toBe(false);
+  });
+
+  it("reads Reply-To", () => {
+    expect(parseMessage(raw({ text: "x", headers: { "Reply-To": "Kim <Kim@Lead.test>" } })).replyTo).toBe("kim@lead.test");
+    expect(parseMessage(raw({ text: "x" })).replyTo).toBeNull();
   });
 
   it("X-Dovetails-Automated: 1 marks automated", () => {

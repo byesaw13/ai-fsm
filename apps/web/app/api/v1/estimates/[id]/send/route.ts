@@ -190,7 +190,7 @@ export const POST = withRole(["owner", "admin"], async (request, session) => {
           bodyPreview: quoteReadyText(estimateRef, viewUrl),
           outcome: sms.ok ? "sent" : "failed",
           externalId: sms.ok ? sms.messageId : null,
-          initiatedBy: session.userId,
+          initiatedBy: session.userId, isAutomated: true,
         });
         if (!sms.ok) return { status: 502, message: `Text send failed: ${sms.error}` };
         if (est.status === "draft") {
@@ -330,7 +330,7 @@ export const POST = withRole(["owner", "admin"], async (request, session) => {
           outcome: "failed",
           clientId: est.client_id,
           bodyPreview: `Estimate ${estimateRef} from Dovetails Services LLC`,
-          initiatedBy: session.userId,
+          initiatedBy: session.userId, isAutomated: true,
           externalId: emailResult.error ?? null,
         });
         return { status: 502, message: `Email send failed: ${emailResult.error}` };
@@ -343,7 +343,7 @@ export const POST = withRole(["owner", "admin"], async (request, session) => {
         outcome: "sent",
         clientId: est.client_id,
         bodyPreview: `Estimate ${estimateRef} from Dovetails Services LLC`,
-        initiatedBy: session.userId,
+        initiatedBy: session.userId, isAutomated: true,
       });
 
       if (textPhone) {
@@ -357,7 +357,7 @@ export const POST = withRole(["owner", "admin"], async (request, session) => {
           bodyPreview: smsBody,
           outcome: sms.ok ? "sent" : "failed",
           externalId: sms.ok ? sms.messageId : null,
-          initiatedBy: session.userId,
+          initiatedBy: session.userId, isAutomated: true,
         });
         if (!sms.ok) {
           logger.warn("[estimates/send] text failed after email", { estimateId: id, error: sms.error });

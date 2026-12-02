@@ -2,15 +2,18 @@
  * Dovetails Phone (TASK-260): what the server keeps from the business phone's
  * call log and Sent folder.
  *
- * Rule: a call or a text the owner typed is kept only when the number matches
- * a customer. Personal calls and texts are dropped here and never stored.
+ * Rule: a call or a text the owner typed is kept when the number matches a
+ * customer, or when that number texted or called the business in the last
+ * PRIOR_CONTACT_DAYS days (a new lead: logged without a client). A voicemail
+ * from an unknown number is kept too. Other personal calls and texts are
+ * dropped here and never stored.
  * Inbound texts do not come through here; they use /api/internal/sms, which
  * already sorts business from personal.
  */
 import type { NextRequest } from "next/server";
 import { getPool } from "@/lib/db";
 import { wasSentFromOutbox } from "@/lib/db/phone";
-import { logCommunication } from "@/lib/communications-log";
+import { hasRecentInbound, logCommunication } from "@/lib/communications-log";
 import { emitAttentionEvent } from "@/lib/attention/emit";
 import { formatPhoneDisplay, normalizePhone } from "@/lib/phone";
 import { phoneDigits } from "@/lib/clients/match";
@@ -58,34 +61,52 @@ export function callOutcome(
   return "answered";
 }
 
+const PRIOR_CONTACT_DAYS = 60;
+
+/** An unknown number is kept only if it reached out to the business recently. */
+async function contactedUsRecently(accountId: string, counterpart: string | null): Promise<boolean> {
+  return counterpart !== null && (await hasRecentInbound(accountId, counterpart, PRIOR_CONTACT_DAYS));
+}
+
 function last10(phone: string): string {
   const digits = phone.replace(/\D/g, "");
   return digits.length >= 10 ? digits.slice(-10) : digits;
 }
 
-export async function ingestCall(accountId: string, event: PhoneCallEvent): Promise<IngestResult> {
+export async function ingestCall(
+  accountId: string,
+  ownerUserId: string,
+  event: PhoneCallEvent,
+): Promise<IngestResult> {
   const outcome = callOutcome(event.direction, event.result, event.durationSeconds);
   if (!outcome) return "ignored";
   const phone = normalizePhone(event.phone) ?? event.phone;
+  const counterpart = phoneDigits(phone);
   const client = await findClientByPhone(accountId, phone);
-  if (!client) return "not_customer";
+  if (!client) {
+    const voicemail = event.direction === "inbound" && outcome === "left_voicemail";
+    if (!voicemail && !(await contactedUsRecently(accountId, counterpart))) return "not_customer";
+  }
 
-  const jobId = await findActiveJobForClient(accountId, client.id);
+  const jobId = client ? await findActiveJobForClient(accountId, client.id) : null;
   const logId = await logCommunication({
     accountId,
     channel: "phone",
     direction: event.direction,
     outcome,
-    clientId: client.id,
+    clientId: client?.id ?? null,
     jobId,
+    // An outbound call is the owner calling from the business phone.
+    initiatedBy: event.direction === "outbound" ? ownerUserId : null,
     externalId: `phone-call:${event.id}`,
-    counterpartAddress: phoneDigits(phone),
+    counterpartAddress: counterpart,
     durationSeconds: Math.max(0, Math.round(event.durationSeconds)),
     occurredAt: event.startedAt,
   });
   if (!logId) return "duplicate";
 
-  if (event.direction === "inbound" && (outcome === "missed" || outcome === "left_voicemail")) {
+  // Missed-call alerts stay client-only: an unknown caller has no client page.
+  if (client && event.direction === "inbound" && (outcome === "missed" || outcome === "left_voicemail")) {
     const db = await getPool().connect();
     try {
       // emitAttentionEvent uses a SAVEPOINT, which needs a transaction.
@@ -120,23 +141,24 @@ export async function ingestOwnText(
   const body = event.body.trim();
   if (!body) return "ignored";
   const phone = normalizePhone(event.phone) ?? event.phone;
+  const counterpart = phoneDigits(phone);
   const client = await findClientByPhone(accountId, phone);
-  if (!client) return "not_customer";
+  if (!client && !(await contactedUsRecently(accountId, counterpart))) return "not_customer";
   // The app's own sends also land in the Sent folder; those are logged already.
   if (await wasSentFromOutbox(accountId, last10(phone), body)) return "duplicate";
 
-  const jobId = await findActiveJobForClient(accountId, client.id);
+  const jobId = client ? await findActiveJobForClient(accountId, client.id) : null;
   const logId = await logCommunication({
     accountId,
     channel: "sms",
     direction: "outbound",
     outcome: "sent",
-    clientId: client.id,
+    clientId: client?.id ?? null,
     jobId,
     bodyPreview: body.slice(0, 1000),
     initiatedBy: ownerUserId,
     externalId: `phone-sms-out:${event.id}`,
-    counterpartAddress: phoneDigits(phone),
+    counterpartAddress: counterpart,
     occurredAt: event.sentAt,
   });
   return logId ? "logged" : "duplicate";

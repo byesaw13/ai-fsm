@@ -122,7 +122,8 @@ describe("Dovetails Phone routes (TASK-260)", () => {
       }),
     );
     expect(await res.json()).toEqual({ ok: true, results: { a: "logged", b: "not_customer" } });
-    expect(m.ingestCall.mock.calls[0][1].startedAt).toEqual(new Date("2026-11-27T14:00:00.000Z"));
+    expect(m.ingestCall.mock.calls[0][1]).toBe("owner");
+    expect(m.ingestCall.mock.calls[0][2].startedAt).toEqual(new Date("2026-11-27T14:00:00.000Z"));
   });
 
   it("calls rejects a malformed call", async () => {

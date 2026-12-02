@@ -147,8 +147,8 @@ export async function dispatchNotificationQueue(client: Client): Promise<Dispatc
                 : row.id;
             await client.query(
               `INSERT INTO communications_log
-                 (account_id, client_id, channel, direction, outcome, body_preview, external_id)
-               VALUES ($1, $2, $3, 'outbound', 'sent', $4, $5)`,
+                 (account_id, client_id, channel, direction, outcome, body_preview, external_id, is_automated)
+               VALUES ($1, $2, $3, 'outbound', 'sent', $4, $5, true)`,
               [row.account_id, row.client_id, row.channel === "sms" ? "sms" : "email", preview, externalId]
             );
           }

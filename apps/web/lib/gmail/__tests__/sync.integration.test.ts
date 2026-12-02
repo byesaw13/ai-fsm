@@ -30,9 +30,14 @@ interface FakeMsg {
   extra?: Record<string, string>;
   text?: string;
   threadId?: string;
+  /** ISO time; defaults to 2026-12-01T14:00:00Z. */
+  date?: string;
+  /** Gmail returns something parseMessage cannot read. */
+  malformed?: boolean;
 }
 
 function toRaw(m: FakeMsg) {
+  if (m.malformed) return { id: m.id, threadId: "th-bad", payload: { headers: [{ name: null, value: "x" }] } };
   const headers = {
     From: m.from,
     To: m.to,
@@ -44,7 +49,7 @@ function toRaw(m: FakeMsg) {
     id: m.id,
     threadId: m.threadId ?? `th-${m.id}`,
     labelIds: m.labels ?? ["INBOX"],
-    internalDate: String(Date.parse("2026-12-01T14:00:00Z")),
+    internalDate: String(Date.parse(m.date ?? "2026-12-01T14:00:00Z")),
     payload: {
       mimeType: "multipart/alternative",
       headers: Object.entries(headers).map(([name, value]) => ({ name, value })),
@@ -179,7 +184,7 @@ describe.skipIf(!RUN)("syncGmail", () => {
     expect(result).toEqual({ logged: 1, skipped: 0 });
     const listUrl = decodeURIComponent(calls.find((u) => u.includes("/messages?")) ?? "").replace(/\+/g, " ");
     expect(listUrl).toContain(
-      "q=newer_than:30d -in:spam -in:trash -in:drafts -category:promotions -category:social -category:forums",
+      "q=newer_than:30d -in:spam -in:trash -in:drafts -category:promotions -category:social -category:forums -category:updates",
     );
     const [r] = await logs();
     expect(r).toMatchObject({
@@ -324,20 +329,111 @@ describe.skipIf(!RUN)("syncGmail", () => {
     expect(await logs()).toHaveLength(1);
   });
 
-  it("one message that fails to load is skipped and the run still advances", async () => {
+  it("a message that fails to load (5xx) aborts the run without advancing the history id", async () => {
     await setRow("400");
     const bad = msg("bad", { from: clientEmail, to: MAILBOX });
-    const good = msg("good", { from: clientEmail, to: MAILBOX, text: "hi\u0000there" });
+    const good = msg("good", { from: clientEmail, to: MAILBOX });
     add(bad, good);
     historyIds = [bad.id, good.id];
     failIds = [bad.id];
-    expect(await syncGmail(accountId)).toEqual({ logged: 1, skipped: 1 });
+    await syncGmail(accountId);
+    const r = await row();
+    expect(r.status).toBe("error");
+    expect(r.config.history_id).toBe("400");
+    // The next run retries it; logging is idempotent on the message id.
+    failIds = [];
+    expect(await syncGmail(accountId)).toEqual({ logged: 2, skipped: 0 });
+    expect((await row()).config.history_id).toBe("600");
+  });
+
+  it("a message that is gone (404) or cannot be parsed is skipped and the run advances", async () => {
+    await setRow("400");
+    const gone = `${tag}-gone`;
+    const broken = msg("broken", { from: clientEmail, to: MAILBOX, malformed: true });
+    const good = msg("good2", { from: clientEmail, to: MAILBOX, text: "hi\u0000there" });
+    add(broken, good);
+    historyIds = [gone, broken.id, good.id];
+    expect(await syncGmail(accountId)).toEqual({ logged: 1, skipped: 2 });
     const r = await row();
     expect(r.status).toBe("connected");
     expect(r.config.history_id).toBe("600");
     const [l] = await logs();
     expect(l.external_id).toBe(good.id);
     expect(l.body_preview).toBe("hithere");
+  });
+
+  it("skips promotions, social, forums and updates mail on the history path", async () => {
+    await setRow("400");
+    const ms = ["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS", "CATEGORY_UPDATES"].map((label, i) =>
+      msg(`cat${i}`, { from: clientEmail, to: MAILBOX, labels: ["INBOX", label] }),
+    );
+    add(...ms);
+    historyIds = ms.map((m) => m.id);
+    expect(await syncGmail(accountId)).toEqual({ logged: 0, skipped: 4 });
+  });
+
+  it("keeps only mail in the inbox or sent", async () => {
+    await setRow("400");
+    const archived = msg("arch", { from: clientEmail, to: MAILBOX, labels: ["CATEGORY_PERSONAL"] });
+    const chat = msg("chat", { from: clientEmail, to: MAILBOX, labels: ["CHAT"] });
+    add(archived, chat);
+    historyIds = [archived.id, chat.id];
+    expect(await syncGmail(accountId)).toEqual({ logged: 0, skipped: 2 });
+  });
+
+  it("does not log mail Nick sends to someone who is neither a client nor wrote in", async () => {
+    await setRow(null);
+    const m = msg("outx", { from: MAILBOX, to: "friend@personal.test", labels: ["SENT"] });
+    add(m);
+    listIds = [m.id];
+    expect(await syncGmail(accountId)).toEqual({ logged: 0, skipped: 1 });
+  });
+
+  it("logs mail Nick sends to someone who emailed in before, and picks them over other recipients", async () => {
+    await setRow(null);
+    const lead = `${tag}-lead@lead.test`;
+    const first = msg("lead-in", { from: lead, to: MAILBOX, date: "2026-12-01T13:00:00Z" });
+    const reply = msg("lead-out", { from: MAILBOX, to: `friend@personal.test, ${lead}`, labels: ["SENT"] });
+    add(first, reply);
+    listIds = [reply.id, first.id]; // Gmail lists newest first
+    expect(await syncGmail(accountId)).toEqual({ logged: 2, skipped: 0 });
+    const out = (await logs()).find((r) => r.external_id === reply.id);
+    expect(out).toMatchObject({ direction: "outbound", counterpart_address: lead, client_id: null });
+  });
+
+  it("treats every address on the mailbox's domain as self", async () => {
+    await setRow(null);
+    const alias = msg("alias-self", { from: "hello@mydovetails.com", to: MAILBOX });
+    add(alias);
+    listIds = [alias.id];
+    expect(await syncGmail(accountId)).toEqual({ logged: 0, skipped: 1 });
+  });
+
+  it("a form relay from an alias with an outside Reply-To is logged from the Reply-To", async () => {
+    await setRow(null);
+    const form = msg("form", {
+      from: "hello@mydovetails.com",
+      to: MAILBOX,
+      extra: { "Reply-To": "Kim Lead <Kim@Lead.test>" },
+    });
+    const inside = msg("form2", {
+      from: "hello@mydovetails.com",
+      to: MAILBOX,
+      extra: { "Reply-To": "office@mydovetails.com" },
+    });
+    add(form, inside);
+    listIds = [form.id, inside.id];
+    expect(await syncGmail(accountId)).toEqual({ logged: 1, skipped: 1 });
+    const [r] = await logs();
+    expect(r).toMatchObject({ direction: "inbound", counterpart_address: "kim@lead.test" });
+  });
+
+  it("Nick's mail to his own alias is not logged", async () => {
+    await setRow(null);
+    const m = msg("toalias", { from: MAILBOX, to: "hello@mydovetails.com", labels: ["SENT"] });
+    add(m);
+    listIds = [m.id];
+    expect(await syncGmail(accountId)).toEqual({ logged: 0, skipped: 1 });
   });
 
   it("a refused token refresh marks the row error, does not throw, keeps history id", async () => {

@@ -88,6 +88,8 @@ export async function logOutboundSms(opts: {
   initiatedBy?: string | null;
   /** Who the text went to, in any format; stored as 10 digits. */
   phone?: string | null;
+  /** A templated or system text (see LogCommunicationOpts.isAutomated). */
+  isAutomated?: boolean;
 }): Promise<string | null> {
   return logCommunication({
     accountId: opts.accountId,
@@ -100,6 +102,7 @@ export async function logOutboundSms(opts: {
     externalId: opts.externalId ?? null,
     initiatedBy: opts.initiatedBy ?? null,
     counterpartAddress: phoneDigits(opts.phone),
+    isAutomated: opts.isAutomated ?? false,
   });
 }
 

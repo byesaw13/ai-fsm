@@ -185,7 +185,7 @@ export async function sendInvoice(session: AuthSession, id: string): Promise<Sen
           outcome: "failed",
           clientId: inv.client_id,
           bodyPreview: subject,
-          initiatedBy: session.userId,
+          initiatedBy: session.userId, isAutomated: true,
           externalId: emailResult.error ?? null,
         });
         return { status: 502, message: `Email send failed: ${emailResult.error}` };
@@ -198,7 +198,7 @@ export async function sendInvoice(session: AuthSession, id: string): Promise<Sen
         outcome: "sent",
         clientId: inv.client_id,
         bodyPreview: subject,
-        initiatedBy: session.userId,
+        initiatedBy: session.userId, isAutomated: true,
       });
     }
 
@@ -218,7 +218,7 @@ export async function sendInvoice(session: AuthSession, id: string): Promise<Sen
         bodyPreview: smsBody,
         outcome: sms.ok ? "sent" : "failed",
         externalId: sms.ok ? sms.messageId : null,
-        initiatedBy: session.userId,
+        initiatedBy: session.userId, isAutomated: true,
       });
       if (!sms.ok && !canEmail) {
         return { status: 502, message: `Text send failed: ${sms.error}` };

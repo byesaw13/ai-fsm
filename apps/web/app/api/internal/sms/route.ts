@@ -157,6 +157,7 @@ async function handleSmsKeyword(opts: {
         bodyPreview: reply.slice(0, 1000),
         outcome: "sent",
         externalId: sendResult.messageId,
+        isAutomated: true,
       });
     } else {
       logger.warn("SMS keyword auto-reply failed", {
@@ -390,6 +391,7 @@ export async function POST(req: NextRequest) {
           bodyPreview: reply.slice(0, 1000),
           outcome: "sent",
           externalId: sendResult.messageId,
+          isAutomated: true,
         });
       }
     }

@@ -1,23 +1,39 @@
 import { query, withDbSession } from "@/lib/db";
 import { getOwnerContext } from "@/lib/db/phone";
 import { findClientByContact } from "@/lib/clients/match";
-import { logCommunication } from "@/lib/communications-log";
+import { hasRecentInbound, logCommunication } from "@/lib/communications-log";
 import { logger } from "@/lib/logger";
 import { getGmailAccessToken } from "./oauth";
-import { parseMessage, type GmailRawMessage } from "./parse";
+import { parseMessage, type GmailRawMessage, type ParsedMessage } from "./parse";
 
 // Pulls the connected mailbox into communications_log (read-only Gmail scope).
 // First run lists the last 30 days; later runs read users.history since the
 // stored history_id. external_id = Gmail message id makes every run idempotent.
+//
+// Kept: mail in INBOX or SENT that is not spam/trash/draft, not in the
+// promotions/social/forums/updates tabs, not bulk or automated. Every address
+// on the mailbox's domain is the business itself: inbound mail from one is kept
+// only when its Reply-To is outside the domain (a website form relay), and
+// Nick's sent mail is kept only when a recipient is a client or has emailed in.
 
 const API = "https://gmail.googleapis.com/gmail/v1/users/me";
-const EXCLUDE = "-in:spam -in:trash -in:drafts -category:promotions -category:social -category:forums";
+const EXCLUDE =
+  "-in:spam -in:trash -in:drafts -category:promotions -category:social -category:forums -category:updates";
 const FIRST_RUN_QUERY = `newer_than:30d ${EXCLUDE}`;
 const FALLBACK_QUERY = `newer_than:2d ${EXCLUDE}`;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 20; // 2000 messages
 const TRUNCATED_DETAIL = "More mail is waiting; the next sync continues.";
-const SKIP_LABELS = ["SPAM", "TRASH", "DRAFT"];
+const SKIP_LABELS = [
+  "SPAM",
+  "TRASH",
+  "DRAFT",
+  "CATEGORY_PROMOTIONS",
+  "CATEGORY_SOCIAL",
+  "CATEGORY_FORUMS",
+  "CATEGORY_UPDATES",
+];
+const KEEP_LABELS = ["INBOX", "SENT"];
 
 export interface SyncResult {
   logged: number;
@@ -96,6 +112,15 @@ function recipientAlias(
 ): string {
   const domain = mailbox.slice(mailbox.indexOf("@"));
   return [...msg.to, ...msg.cc, ...msg.deliveredTo].find((a) => a.endsWith(domain)) ?? mailbox;
+}
+
+function worthKeeping(msg: ParsedMessage): boolean {
+  return (
+    !msg.automated &&
+    !msg.bulk &&
+    !msg.labels.some((l) => SKIP_LABELS.includes(l)) &&
+    msg.labels.some((l) => KEEP_LABELS.includes(l))
+  );
 }
 
 async function ownerUserFor(accountId: string, connectedBy: string | null): Promise<string | null> {
@@ -193,58 +218,94 @@ export async function syncGmail(accountId: string, deps: SyncDeps = {}): Promise
 
     const initiator = await ownerUserFor(accountId, stored.connected_by ?? null);
     const mailbox = auth.email.toLowerCase();
+    const domain = mailbox.slice(mailbox.indexOf("@"));
+    const isSelf = (address: string) => address.endsWith(domain);
+    const clientFor = (email: string) =>
+      withDbSession({ userId: owner.userId, accountId, role: "owner" }, (client) =>
+        findClientByContact(client, accountId, { email }),
+      );
 
+    // Fetch everything first, then log oldest first, so a reply in the same
+    // batch sees the inbound mail it answers. Only a message that is gone (404)
+    // or unreadable is skipped; any other failure aborts the run before the
+    // history id is saved, and the next run retries (logging is idempotent).
+    const fetched: ParsedMessage[] = [];
     for (const id of ids) {
+      let raw: GmailRawMessage;
       try {
-        let raw: GmailRawMessage;
-        try {
-          raw = await gmailGet<GmailRawMessage>(f, auth.accessToken, `/messages/${id}?format=full`);
-        } catch (error) {
-          if (error instanceof GmailHttpError && error.status === 404) {
-            result.skipped++; // deleted before we got to it
-            continue;
-          }
-          throw error;
-        }
-        const msg = parseMessage(raw);
-        const skippable =
-          msg.automated || msg.bulk || msg.labels.some((l) => SKIP_LABELS.includes(l));
-        const outbound = msg.labels.includes("SENT") || msg.from === mailbox;
-        const counterpart = outbound
-          ? (msg.to.find((a) => a !== mailbox) ?? null)
-          : msg.from || null;
-        if (skippable || !counterpart || counterpart === mailbox) {
-          result.skipped++;
+        raw = await gmailGet<GmailRawMessage>(f, auth.accessToken, `/messages/${id}?format=full`);
+      } catch (error) {
+        if (error instanceof GmailHttpError && error.status === 404) {
+          result.skipped++; // deleted before we got to it
           continue;
         }
-
-        const clientId = await withDbSession(
-          { userId: owner.userId, accountId, role: "owner" },
-          (client) => findClientByContact(client, accountId, { email: counterpart }),
-        );
-        const logId = await logCommunication({
-          accountId,
-          channel: "email",
-          direction: outbound ? "outbound" : "inbound",
-          outcome: outbound ? "sent" : "received",
-          clientId,
-          bodyPreview: (msg.text || msg.subject).replace(/\u0000/g, "") || null,
-          initiatedBy: outbound ? initiator : null,
-          externalId: msg.messageId,
-          occurredAt: msg.date,
-          counterpartAddress: counterpart,
-          threadRef: msg.threadId,
-          recipientAddress: outbound ? null : recipientAlias(msg, mailbox),
-        });
-        if (logId) result.logged++;
-        else result.skipped++;
-      } catch (error) {
-        // Auth/quota trouble affects every message: abort the run. Anything
-        // else is this message's problem; skip it so the sync can advance.
-        if (error instanceof GmailHttpError && [401, 403, 429].includes(error.status)) throw error;
-        result.skipped++;
-        logger.warn("gmail message skipped", { id });
+        throw error;
       }
+      try {
+        fetched.push(parseMessage(raw));
+      } catch {
+        result.skipped++;
+        logger.warn("gmail message could not be parsed", { id });
+      }
+    }
+    fetched.sort((a, b) => a.date.getTime() - b.date.getTime());
+
+    for (const msg of fetched) {
+      if (!worthKeeping(msg)) {
+        result.skipped++;
+        continue;
+      }
+      const outbound = msg.labels.includes("SENT");
+      let counterpart: string | null = null;
+      let clientId: string | null = null;
+      if (outbound) {
+        // A client first, else someone who has emailed in; never self or a stranger.
+        const recipients = [...new Set([...msg.to, ...msg.cc])].filter((a) => !isSelf(a));
+        for (const a of recipients) {
+          clientId = await clientFor(a);
+          if (clientId) {
+            counterpart = a;
+            break;
+          }
+        }
+        if (!counterpart) {
+          for (const a of recipients) {
+            if (await hasRecentInbound(accountId, a)) {
+              counterpart = a;
+              break;
+            }
+          }
+        }
+      } else {
+        const sender = isSelf(msg.from)
+          ? msg.replyTo && !isSelf(msg.replyTo)
+            ? msg.replyTo // a form relayed through one of the business's own addresses
+            : null
+          : msg.from || null;
+        counterpart = sender;
+        if (sender) clientId = await clientFor(sender);
+      }
+      if (!counterpart) {
+        result.skipped++;
+        continue;
+      }
+
+      const logId = await logCommunication({
+        accountId,
+        channel: "email",
+        direction: outbound ? "outbound" : "inbound",
+        outcome: outbound ? "sent" : "received",
+        clientId,
+        bodyPreview: (msg.text || msg.subject).replace(/\u0000/g, "") || null,
+        initiatedBy: outbound ? initiator : null,
+        externalId: msg.messageId,
+        occurredAt: msg.date,
+        counterpartAddress: counterpart,
+        threadRef: msg.threadId,
+        recipientAddress: outbound ? null : recipientAlias(msg, mailbox),
+      });
+      if (logId) result.logged++;
+      else result.skipped++;
     }
 
     await markSynced(accountId, owner.userId, nextHistoryId, truncated ? TRUNCATED_DETAIL : null);
