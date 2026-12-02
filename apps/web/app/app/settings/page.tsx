@@ -3,11 +3,13 @@ import { getSession } from "@/lib/auth/session";
 import { query, queryOne } from "@/lib/db";
 import { withDbSession } from "@/lib/db";
 import { loadSquareSettings } from "@/lib/integrations/square-payments";
+import { isGmailConfigured, loadGmailRow } from "@/lib/gmail/oauth";
 import { isEncryptionConfigured } from "@/lib/crypto";
 import { PageContainer, PageHeader } from "@/components/ui";
 import { SettingsTabsClient } from "./SettingsTabsClient";
 import type { TeamMember } from "./TeamPanel";
 import type { SquareStatus } from "./SquarePanel";
+import type { GmailStatus } from "./GmailPanel";
 import type { LocationDayValues } from "./LocationDaySettings";
 
 export const dynamic = "force-dynamic";
@@ -41,7 +43,13 @@ interface UserRow extends Record<string, unknown> {
   created_at: string;
 }
 
-export default async function SettingsPage() {
+export default async function SettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ gmail?: string; gmail_error?: string }>;
+}) {
+  const sp = await searchParams;
+  const gmailError = sp.gmail_error?.slice(0, 200);
   const session = await getSession();
   if (!session) redirect("/login");
   // EPIC-006 Phase 5: techs reach Settings for their profile + sign out. The
@@ -112,6 +120,23 @@ export default async function SettingsPage() {
     };
   }
 
+  // Gmail connection is owner-only (token). Never expose more than status.
+  let gmail: GmailStatus | null = null;
+  if (isOwner) {
+    const row = await withDbSession(session, (client) =>
+      loadGmailRow(client, session.accountId)
+    );
+    gmail = {
+      configured: isGmailConfigured() && isEncryptionConfigured(),
+      email: row?.email ?? null,
+      status: row?.status ?? "disconnected",
+      statusDetail: row?.statusDetail ?? null,
+      lastCheckedAt: row?.lastCheckedAt ?? null,
+      connectError: gmailError ?? null,
+      returnedFromGoogle: !!(sp.gmail || gmailError),
+    };
+  }
+
   return (
     <PageContainer>
       <PageHeader
@@ -129,6 +154,7 @@ export default async function SettingsPage() {
         account={account}
         users={users as TeamMember[]}
         square={square}
+        gmail={gmail}
         locationDay={locationDay}
       />
     </PageContainer>

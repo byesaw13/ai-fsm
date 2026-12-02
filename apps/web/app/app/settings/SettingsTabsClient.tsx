@@ -10,6 +10,7 @@ import { TeamPanel, type TeamMember } from "./TeamPanel";
 import { ProfileForm } from "./ProfileForm";
 import { EnableNotifications } from "@/components/push/EnableNotifications";
 import { SquarePanel, type SquareStatus } from "./SquarePanel";
+import { GmailPanel, type GmailStatus } from "./GmailPanel";
 import { WorkspaceModeSetting } from "./WorkspaceModeSetting";
 import { LocationDaySettings, type LocationDayValues } from "./LocationDaySettings";
 import { TravelSettingsForm } from "./TravelSettingsForm";
@@ -23,10 +24,11 @@ interface Props {
   account: { id: string; name: string; settings: any } | null;
   users: TeamMember[];
   square: SquareStatus | null;
+  gmail?: GmailStatus | null;
   locationDay?: LocationDayValues;
 }
 
-export function SettingsTabsClient({ role, userId, me, account, users, square, locationDay }: Props) {
+export function SettingsTabsClient({ role, userId, me, account, users, square, gmail, locationDay }: Props) {
   const isAdmin = role === "owner" || role === "admin";
   const isOwner = role === "owner";
 
@@ -44,7 +46,7 @@ export function SettingsTabsClient({ role, userId, me, account, users, square, l
     ...(isAdmin ? [{ id: "tools", label: "Tools & Setup", icon: <ToolsIcon /> }] : []),
   ];
 
-  const [activeTab, setActiveTab] = useState(tabs[0].id);
+  const [activeTab, setActiveTab] = useState(gmail?.returnedFromGoogle ? "company" : tabs[0].id);
   // Hours in a work day just saved on the pricing form; the rates card shows its conversions with it (TASK-193).
   const [savedHoursPerDay, setSavedHoursPerDay] = useState<number | null>(null);
 
@@ -157,6 +159,17 @@ export function SettingsTabsClient({ role, userId, me, account, users, square, l
             <Card padding="default">
               <PublicCardForm initialSettings={account.settings ?? {}} />
             </Card>
+            {isOwner && gmail && (
+              <>
+                <h2 style={{ fontSize: 20, fontWeight: 700, margin: "32px 0 8px 0" }}>Business email (Gmail)</h2>
+                <p style={{ color: "var(--fg-muted)", fontSize: "var(--text-sm)", marginTop: 0, marginBottom: 24 }}>
+                  Read-only connection so customer email shows up in Conversations.
+                </p>
+                <Card padding="default">
+                  <GmailPanel initial={gmail} />
+                </Card>
+              </>
+            )}
           </section>
         )}
 
