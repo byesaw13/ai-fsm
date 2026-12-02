@@ -87,6 +87,18 @@ const schema = z.object({
       .optional(),
   ),
   /**
+   * Google OAuth client for connecting the business Gmail mailbox read-only.
+   * Both unset = the Gmail panel says "not configured".
+   */
+  GOOGLE_OAUTH_CLIENT_ID: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().optional(),
+  ),
+  GOOGLE_OAUTH_CLIENT_SECRET: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().optional(),
+  ),
+  /**
    * Public origin of DovetailsOS (the owner's page), no path. /os redirects
    * the owner here from a phone nudge. Unset = /os answers 503.
    */

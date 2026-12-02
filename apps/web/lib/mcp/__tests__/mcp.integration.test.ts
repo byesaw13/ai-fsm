@@ -443,6 +443,48 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     expect(other.body).toEqual({ error: `No customer found with id ${kimB}`, code: "TOOL_ERROR" });
   });
 
+  it("events_since: inbound email, person-sent email and missed call appear; automated email is left out", async () => {
+    await admin.query(
+      `INSERT INTO communications_log (account_id, client_id, channel, direction, outcome, body_preview, initiated_by,
+                                       counterpart_address, thread_ref, recipient_address, created_at)
+       VALUES ($1, NULL, 'email', 'inbound', 'received', 'ev-email-in', NULL, 'lead@example.com', 'thr-1', 'nick@mydovetails.com', now() - interval '1 minute'),
+              ($1, $2, 'email', 'outbound', 'sent', 'ev-email-out', $3, 'kim@example.com', 'thr-2', 'kim@example.com', now() - interval '1 minute'),
+              ($1, $2, 'email', 'outbound', 'sent', 'ev-email-auto', NULL, 'kim@example.com', NULL, 'kim@example.com', now() - interval '1 minute'),
+              ($1, $2, 'phone', 'inbound', 'missed', 'ev-call-missed', NULL, '6035551234', NULL, NULL, now() - interval '1 minute'),
+              ($1, $2, 'email', 'outbound', 'sent', 'ev-email-template', $3, 'kim@example.com', NULL, 'kim@example.com', now() - interval '1 minute'),
+              ($1, $2, 'email', 'inbound', 'received', 'ev-inbound-init', $3, 'kim@example.com', 'thr-3', 'nick@mydovetails.com', now() - interval '1 minute'),
+              ($1, $2, 'sms', 'outbound', 'sent', 'ev-text-out', $3, '6035559999', NULL, NULL, now() - interval '1 minute')`,
+      [accountA, kimA, ownerA],
+    );
+    await admin.query(
+      `INSERT INTO communications_log (account_id, client_id, channel, direction, outcome, body_preview, initiated_by,
+                                       counterpart_address, is_automated, created_at)
+       VALUES ($1, $2, 'sms', 'outbound', 'sent', 'ev-text-template', $3, '6035559999', true, now() - interval '1 minute')`,
+      [accountA, kimA, ownerA],
+    );
+    // Fixture rows stand for messages written a minute ago: events_since pages on logged_at.
+    await admin.query(
+      `UPDATE communications_log SET logged_at = created_at WHERE account_id = $1 AND body_preview LIKE 'ev-%'`,
+      [accountA],
+    );
+    const r = await call("events_since", { from_start: true, limit: 200 });
+    const mine = r.body.events.filter((e: any) => String(e.summary).includes("ev-"));
+    expect(mine.map((e: any) => e.summary.replace(/^.*: /, "")).sort()).toEqual(
+      ["ev-call-missed", "ev-email-in", "ev-email-out", "ev-inbound-init", "ev-text-out", "ev-text-template"],
+    );
+    // A templated text with initiated_by set is listed but never counts as Nick answering.
+    expect(mine.find((e: any) => e.summary.includes("ev-text-template")).comm).toMatchObject({ direction: "outbound", byPerson: false });
+    const byKind = Object.fromEntries(
+      mine.filter((e: any) => !/ev-inbound-init|ev-text-template/.test(e.summary)).map((e: any) => [e.kind, e]),
+    );
+    const inboundInit = mine.find((e: any) => e.summary.includes("ev-inbound-init"));
+    expect(inboundInit.comm).toMatchObject({ direction: "inbound", byPerson: false });
+    expect(byKind.email_in.comm).toMatchObject({ channel: "email", direction: "inbound", byPerson: false, counterpart: "lead@example.com", threadRef: "thr-1", recipient: "nick@mydovetails.com", clientId: null });
+    expect(byKind.email_out.comm).toMatchObject({ byPerson: true, clientId: kimA });
+    expect(byKind.call_in.comm).toMatchObject({ channel: "phone", outcome: "missed", counterpart: "6035551234" });
+    expect(byKind.text_out.comm).toMatchObject({ channel: "sms", direction: "outbound", byPerson: true });
+  });
+
   it("search_job_outcomes: estimate 4h vs tracked 6h, materials, exclusions, filters, other account hidden", async () => {
     const one = async (sql: string, params: unknown[]) => (await admin.query<{ id: string }>(sql, params)).rows[0].id;
     const cust = await one("INSERT INTO clients (account_id, name) VALUES ($1, 'Outcome Customer') RETURNING id", [accountA]);

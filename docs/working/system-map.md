@@ -23,6 +23,8 @@ TASK-261 (DovetailsOS connection) sits under the floor on the platform row. It a
 
 TASK-263 (owner nudges) also sits under the floor on the platform row. It adds the `notify_owner` MCP tool (`lib/mcp/tools/write/notify-owner.ts`) and outbound texts and calls as `text_out` in `events_since`. No step on the job path changes. It is In Progress in the backlog index and has a `work-items.json` row until it is Done.
 
+TASK-264 (Gmail sync) also sits under the floor on the platform row. It adds the read-only Gmail connection (`lib/gmail`, `app/api/gmail`), the worker job `services/worker/src/gmail-sync.ts` calling `POST /api/internal/gmail-sync`, and email and calls as `email_in`, `email_out`, `call_in`, `call_out` with a `comm` block in `events_since`. No step on the job path changes. It is In Progress in the backlog index and has a `work-items.json` row until it is Done.
+
 ## Unused code
 
 Do not delete a source file because it looks unused.

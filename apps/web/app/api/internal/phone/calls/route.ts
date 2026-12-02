@@ -1,6 +1,6 @@
 /**
  * POST /api/internal/phone/calls — call records from the business phone
- * (TASK-260). Kept only for customers' numbers; no audio, ever.
+ * (TASK-260). Kept for customers' numbers and recent new leads; no audio, ever.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -35,10 +35,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Validation failed" }, { status: 400 });
   }
   try {
-    const { accountId } = await getOwnerContext();
+    const { accountId, userId } = await getOwnerContext();
     const results: Record<string, IngestResult> = {};
     for (const c of parsed.data.calls) {
-      results[c.id] = await ingestCall(accountId, {
+      results[c.id] = await ingestCall(accountId, userId, {
         id: c.id,
         phone: c.phone,
         direction: c.direction,

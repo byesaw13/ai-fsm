@@ -29,6 +29,7 @@ describe("logOutboundSms", () => {
       outcome: "sent",
       externalId: "msg-1",
       initiatedBy: "user-1",
+      phone: "+1 (603) 555-1234",
     });
     expect(id).toBe("comm-1");
     expect(mockLogCommunication).toHaveBeenCalledWith(
@@ -38,8 +39,22 @@ describe("logOutboundSms", () => {
         outcome: "sent",
         bodyPreview: "Hello",
         externalId: "msg-1",
+        counterpartAddress: "6035551234",
       })
     );
+  });
+});
+
+describe("logOutboundSms automated flag", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("passes isAutomated through, default false", async () => {
+    mockLogCommunication.mockResolvedValue("comm-2");
+    const { logOutboundSms } = await import("../outbound");
+    await logOutboundSms({ accountId: "a", clientId: null, bodyPreview: "x", outcome: "sent", isAutomated: true });
+    await logOutboundSms({ accountId: "a", clientId: null, bodyPreview: "x", outcome: "sent" });
+    expect(mockLogCommunication.mock.calls[0][0].isAutomated).toBe(true);
+    expect(mockLogCommunication.mock.calls[1][0].isAutomated).toBe(false);
   });
 });
 

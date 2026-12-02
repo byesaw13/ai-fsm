@@ -225,10 +225,15 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
        VALUES ($1, $2, 'sms', 'inbound', 'received', 'Can you look at my porch?', now() - interval '90 seconds', NULL),
               ($1, $2, 'sms', 'outbound', 'sent', 'outbound reply', now() - interval '80 seconds', $5),
               ($1, $2, 'sms', 'outbound', 'sent', 'automated reminder', now() - interval '79 seconds', NULL),
-              ($1, $2, 'email', 'outbound', 'sent', 'outbound email', now() - interval '78 seconds', $5),
+              ($1, $2, 'email', 'outbound', 'sent', 'automated email', now() - interval '78 seconds', NULL),
               ($1, $2, 'sms', 'outbound', 'failed', 'failed text', now() - interval '77 seconds', $5),
               ($3, $4, 'sms', 'inbound', 'received', 'other account', now() - interval '70 seconds', NULL)`,
       [accountA, clientA, accountB, clientB, ownerA],
+    );
+    // Fixture rows stand for messages written back then: events_since pages on logged_at.
+    await admin.query(
+      `UPDATE communications_log SET logged_at = created_at WHERE account_id = ANY($1::uuid[])`,
+      [[accountA, accountB]],
     );
 
     process.env.DOVETAILS_OS_SERVICE_TOKEN = TOKEN;
@@ -296,7 +301,7 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     expect(first.body.events[3].entity).toEqual({ type: "visit", id: walkVisit });
     // invoice.paid in both tables is one event; workflow-only invoice.paid is kept.
     expect(first.body.events[5].entity).toEqual({ type: "invoice", id: invoiceOnlyInWorkflow });
-    expect(JSON.stringify(first.body)).not.toMatch(/other account|automated reminder|outbound email|failed text/);
+    expect(JSON.stringify(first.body)).not.toMatch(/other account|automated reminder|automated email|failed text/);
 
     const again = await call("events_since", { cursor: first.body.cursor });
     expect(again.body.events).toEqual([]);

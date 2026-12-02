@@ -77,13 +77,14 @@ export const POST = withAuth(async (request: NextRequest, session: AuthSession) 
     });
     const sms = await sendSmsViaGateway({ phone, message });
     await logOutboundSms({
+      phone,
       accountId: session.accountId,
       clientId: visit.client_id,
       jobId: visit.job_id,
       bodyPreview: message,
       outcome: sms.ok ? "sent" : "failed",
       externalId: sms.ok ? sms.messageId : null,
-      initiatedBy: session.userId,
+      initiatedBy: session.userId, isAutomated: true,
     });
     if (!sms.ok) {
       await query(

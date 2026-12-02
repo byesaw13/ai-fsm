@@ -55,6 +55,8 @@ export async function sendEmail(opts: SendOptions): Promise<{ ok: boolean; error
     const { attachments, ...rest } = opts;
     await getTransporter().sendMail({
       from,
+      // The Gmail sync skips mail the app sent itself.
+      headers: { "X-Dovetails-Automated": "1" },
       ...rest,
       ...(attachments && attachments.length
         ? {
