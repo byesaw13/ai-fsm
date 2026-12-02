@@ -74,4 +74,12 @@ describe("events_since run", () => {
     });
     expect(out.events[1].comm).toBeUndefined();
   });
+
+  it("an inbound row reports byPerson false even when initiated_by is set", async () => {
+    const calls: string[] = [];
+    const exec = { query: async (sql: string) => { calls.push(sql); return { rows: [] }; } };
+    await run(exec as never, ctx, { from_start: true });
+    expect(calls[0]).toContain("c.direction = 'outbound' AND c.initiated_by IS NOT NULL)");
+    expect(calls[0]).toContain("c.thread_ref IS NOT NULL");
+  });
 });

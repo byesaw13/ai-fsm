@@ -451,13 +451,19 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
               ($1, $2, 'email', 'outbound', 'sent', 'ev-email-out', $3, 'kim@example.com', 'thr-2', 'kim@example.com', now() - interval '1 minute'),
               ($1, $2, 'email', 'outbound', 'sent', 'ev-email-auto', NULL, 'kim@example.com', NULL, 'kim@example.com', now() - interval '1 minute'),
               ($1, $2, 'phone', 'inbound', 'missed', 'ev-call-missed', NULL, '6035551234', NULL, NULL, now() - interval '1 minute'),
+              ($1, $2, 'email', 'outbound', 'sent', 'ev-email-template', $3, 'kim@example.com', NULL, 'kim@example.com', now() - interval '1 minute'),
+              ($1, $2, 'email', 'inbound', 'received', 'ev-inbound-init', $3, 'kim@example.com', 'thr-3', 'nick@mydovetails.com', now() - interval '1 minute'),
               ($1, $2, 'sms', 'outbound', 'sent', 'ev-text-out', $3, '6035559999', NULL, NULL, now() - interval '1 minute')`,
       [accountA, kimA, ownerA],
     );
     const r = await call("events_since", { from_start: true, limit: 200 });
     const mine = r.body.events.filter((e: any) => String(e.summary).includes("ev-"));
-    const byKind = Object.fromEntries(mine.map((e: any) => [e.kind, e]));
-    expect(Object.keys(byKind).sort()).toEqual(["call_in", "email_in", "email_out", "text_out"]);
+    expect(mine.map((e: any) => e.summary.replace(/^.*: /, "")).sort()).toEqual(
+      ["ev-call-missed", "ev-email-in", "ev-email-out", "ev-inbound-init", "ev-text-out"],
+    );
+    const byKind = Object.fromEntries(mine.filter((e: any) => !e.summary.includes("ev-inbound-init")).map((e: any) => [e.kind, e]));
+    const inboundInit = mine.find((e: any) => e.summary.includes("ev-inbound-init"));
+    expect(inboundInit.comm).toMatchObject({ direction: "inbound", byPerson: false });
     expect(byKind.email_in.comm).toMatchObject({ channel: "email", direction: "inbound", byPerson: false, counterpart: "lead@example.com", threadRef: "thr-1", recipient: "nick@mydovetails.com", clientId: null });
     expect(byKind.email_out.comm).toMatchObject({ byPerson: true, clientId: kimA });
     expect(byKind.call_in.comm).toMatchObject({ channel: "phone", outcome: "missed", counterpart: "6035551234" });

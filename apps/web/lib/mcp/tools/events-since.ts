@@ -10,7 +10,8 @@ import { READ_ONLY } from "./shared";
  *     response or payment is one event
  *   - communications_log, both directions: inbound texts, calls and emails
  *     (text_in, call_in, email_in) and outbound texts, calls and emails a person
- *     made by hand (text_out, call_out, email_out: initiated_by set, not failed;
+ *     made by hand (text_out, call_out, email_out: initiated_by set, not failed, and for
+ *     email only mail from the Gmail sync, i.e. with a thread_ref;
  *     automated reminders and estimate sends are left out). Each carries `comm`.
  *
  * Rows become visible only after SETTLE_SECONDS: created_at is the writer's
@@ -140,13 +141,14 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
                    ELSE 'communication' END,
               COALESCE(c.client_id, c.booking_request_id, c.visit_id, c.job_id, c.id),
               c.body_preview, NULL, c.channel,
-              c.direction, c.outcome, c.initiated_by IS NOT NULL,
+              c.direction, c.outcome, (c.direction = 'outbound' AND c.initiated_by IS NOT NULL),
               c.counterpart_address, c.thread_ref, c.recipient_address, c.client_id
          FROM communications_log c
         WHERE c.account_id = $1
           AND (c.direction = 'inbound'
                OR (c.direction = 'outbound' AND c.channel IN ('sms', 'phone', 'email')
-                   AND c.initiated_by IS NOT NULL AND c.outcome <> 'failed'))
+                   AND c.initiated_by IS NOT NULL AND c.outcome <> 'failed'
+                   AND (c.channel <> 'email' OR c.thread_ref IS NOT NULL)))
      )
      SELECT id::text, to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS occurred_at,
             source, event_type, entity_type, entity_id::text, summary, visit_type, channel,
@@ -189,7 +191,7 @@ const tool: ToolModule = {
   name: "events_since",
   title: "Events since cursor",
   description:
-    "New activity, oldest first: texts, calls and emails in (text_in, call_in, email_in; each with a comm block: channel, direction, outcome, byPerson, counterpart, threadRef, recipient, clientId), texts, calls and emails a person sent by hand (text_out, call_out, email_out; automated sends are not included), visits and walkthroughs closed, estimates approved or declined, and other account events. Pass back the returned cursor to get only newer events.",
+    "New activity, oldest first: texts, calls and emails in (text_in, call_in, email_in; each with a comm block: channel, direction, outcome, byPerson, counterpart, threadRef, recipient, clientId), texts and calls a person sent by hand, and emails Nick sent from Gmail (text_out, call_out, email_out; automated sends and templated estimate or invoice emails are not included), visits and walkthroughs closed, estimates approved or declined, and other account events. Pass back the returned cursor to get only newer events.",
   inputShape,
   annotations: READ_ONLY,
   run,
