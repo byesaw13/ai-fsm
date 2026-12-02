@@ -151,7 +151,7 @@ async function handleSmsKeyword(opts: {
     autoReplied = sendResult.ok;
     if (sendResult.ok) {
       await logOutboundSms({
-          phone,
+        phone,
         accountId,
         clientId,
         bodyPreview: reply.slice(0, 1000),
@@ -340,7 +340,7 @@ export async function POST(req: NextRequest) {
     // Claim the inbound id before any visit update or reply, so a second
     // delivery of the same webhook cannot confirm twice or text twice.
     const claimId = await logCommunication({
-    counterpartAddress: phoneDigits(phone),
+      counterpartAddress: phoneDigits(phone),
       accountId,
       channel: "sms",
       direction: "inbound",
@@ -434,7 +434,7 @@ export async function POST(req: NextRequest) {
   // Still log the inbound and notify the owner so human follow-up is possible.
   if (existing && existing.sms_consent === false && existing.sms_consent_at != null) {
     const claimId = await logCommunication({
-    counterpartAddress: phoneDigits(phone),
+      counterpartAddress: phoneDigits(phone),
       accountId,
       channel: "sms",
       direction: "inbound",
