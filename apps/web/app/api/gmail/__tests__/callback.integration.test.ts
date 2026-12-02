@@ -4,7 +4,7 @@
  *
  * Tier 3. Skipped unless TEST_DATABASE_URL is set. Google is stubbed.
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { Pool } from "pg";
 
@@ -29,6 +29,7 @@ vi.mock("@/lib/auth/session", () => ({
 import { GET } from "../callback/route";
 import { signGmailState } from "@/lib/gmail/oauth";
 import { decryptJson } from "@/lib/crypto";
+import { _setWriter } from "@/lib/logger";
 
 const RAW_REFRESH = "1//raw-refresh-token-must-never-leak";
 
@@ -50,8 +51,9 @@ function stubGoogle(email: string) {
 describe.skipIf(!RUN)("GET /api/gmail/callback", () => {
   const admin = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
   let owner: { userId: string; accountId: string };
-  const logSpy = vi.spyOn(console, "log");
-  const errSpy = vi.spyOn(console, "error");
+  // The app logger writes via its own writer (not console), so capture there.
+  let logged: string[] = [];
+  let restoreWriter: (() => void) | null = null;
 
   const call = (state: string) =>
     GET(new NextRequest(`https://app.mydovetails.com/api/gmail/callback?code=abc&state=${encodeURIComponent(state)}`));
@@ -65,7 +67,12 @@ describe.skipIf(!RUN)("GET /api/gmail/callback", () => {
     owner = { userId: rows[0].id, accountId: rows[0].account_id };
     await admin.query(`DELETE FROM integration_settings WHERE provider = 'gmail'`);
   });
+  beforeEach(() => {
+    logged = [];
+    restoreWriter = _setWriter((line) => logged.push(line));
+  });
   afterEach(async () => {
+    restoreWriter?.();
     vi.unstubAllGlobals();
     await admin.query(`DELETE FROM integration_settings WHERE provider = 'gmail'`);
   });
@@ -103,7 +110,27 @@ describe.skipIf(!RUN)("GET /api/gmail/callback", () => {
     expect(JSON.stringify(row)).not.toContain(RAW_REFRESH);
     expect(decryptJson<{ refresh_token: string }>(row.secrets).refresh_token).toBe(RAW_REFRESH);
     expect(res.headers.get("location")).not.toContain(RAW_REFRESH);
-    expect(JSON.stringify([logSpy.mock.calls, errSpy.mock.calls])).not.toContain(RAW_REFRESH);
+    expect(logged.join("\n")).not.toContain(RAW_REFRESH);
+  });
+
+  it("never logs the token when storing the connection fails", async () => {
+    sessionRef.current = { ...owner, role: "owner" };
+    stubGoogle("nicolasgaron@mydovetails.com");
+    await admin.query(`
+      CREATE OR REPLACE FUNCTION t2_fail_gmail() RETURNS trigger AS $$
+      BEGIN RAISE EXCEPTION 'simulated write failure'; END $$ LANGUAGE plpgsql;
+      CREATE TRIGGER t2_fail_gmail_trg BEFORE INSERT ON integration_settings
+        FOR EACH ROW EXECUTE FUNCTION t2_fail_gmail();`);
+    try {
+      const res = await call(signGmailState(owner.userId));
+      expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain("Could not connect Gmail");
+      // The logger really emitted (so the absence check below is meaningful).
+      expect(logged.some((l) => l.includes("gmail/callback error"))).toBe(true);
+      expect(logged.join("\n")).not.toContain(RAW_REFRESH);
+      expect(await gmailRow()).toBeUndefined();
+    } finally {
+      await admin.query(`DROP TRIGGER t2_fail_gmail_trg ON integration_settings; DROP FUNCTION t2_fail_gmail();`);
+    }
   });
 
   it("refuses a different Google account", async () => {
