@@ -54,7 +54,8 @@ describe("parseMessage", () => {
     const m = parseMessage(raw({ text: "hi", headers: { "Delivered-To": "jobs@dovetails.test" } }));
     expect(m.from).toBe("pat@example.test");
     expect(m.to).toEqual(["jobs@dovetails.test", "other@example.test"]);
-    expect(m.deliveredTo).toBe("jobs@dovetails.test");
+    expect(m.deliveredTo).toEqual(["jobs@dovetails.test"]);
+    expect(m.cc).toEqual([]);
     expect(m.threadId).toBe("t1");
     expect(m.messageId).toBe("m1");
     expect(m.date.toISOString()).toBe("2026-12-01T14:00:00.000Z");
@@ -66,6 +67,35 @@ describe("parseMessage", () => {
 
   it("List-Unsubscribe marks bulk", () => {
     expect(parseMessage(raw({ text: "x", headers: { "List-Unsubscribe": "<mailto:u@x.test>" } })).bulk).toBe(true);
+  });
+
+  it("Precedence bulk/list marks bulk, other values do not", () => {
+    expect(parseMessage(raw({ text: "x", headers: { Precedence: "bulk" } })).bulk).toBe(true);
+    expect(parseMessage(raw({ text: "x", headers: { Precedence: "List" } })).bulk).toBe(true);
+    expect(parseMessage(raw({ text: "x", headers: { Precedence: "first-class" } })).bulk).toBe(false);
+  });
+
+  it("collects Cc and every Delivered-To header", () => {
+    const r = raw({ text: "x", headers: { Cc: "A <a@x.test>, b@x.test" } });
+    r.payload!.headers!.push(
+      { name: "Delivered-To", value: "one@x.test" },
+      { name: "Delivered-To", value: "two@x.test" },
+    );
+    const m = parseMessage(r);
+    expect(m.cc).toEqual(["a@x.test", "b@x.test"]);
+    expect(m.deliveredTo).toEqual(["one@x.test", "two@x.test"]);
+  });
+
+  it("decodes with the part charset and strips NUL bytes", () => {
+    const r = raw({});
+    r.payload!.parts = [
+      {
+        mimeType: "text/plain",
+        headers: [{ name: "Content-Type", value: 'text/plain; charset="iso-8859-1"' }],
+        body: { data: Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x00, 0x21]).toString("base64url") },
+      },
+    ];
+    expect(parseMessage(r).text).toBe("café!");
   });
 
   it("noreply and no-reply senders are bulk", () => {

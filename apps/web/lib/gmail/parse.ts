@@ -18,7 +18,9 @@ export interface GmailRawMessage {
 export interface ParsedMessage {
   from: string;
   to: string[];
-  deliveredTo: string | null;
+  cc: string[];
+  /** Every Delivered-To header (the mailbox and any alias it was routed through). */
+  deliveredTo: string[];
   threadId: string;
   messageId: string;
   labels: string[];
@@ -47,13 +49,26 @@ function addresses(value: string | undefined): string[] {
   return (value.match(/[^\s<>,;"']+@[^\s<>,;"']+/g) ?? []).map((a) => a.toLowerCase());
 }
 
-function decode(data: string | undefined): string {
-  return data ? Buffer.from(data, "base64url").toString("utf8") : "";
+/** Decode a part body with its declared charset, falling back to UTF-8. */
+function decode(part: GmailPart): string {
+  const data = part.body?.data;
+  if (!data) return "";
+  const buf = Buffer.from(data, "base64url");
+  const type = part.headers?.find((h) => h.name.toLowerCase() === "content-type")?.value ?? "";
+  const charset = /charset="?([^";\s]+)/i.exec(type)?.[1];
+  if (charset) {
+    try {
+      return new TextDecoder(charset).decode(buf);
+    } catch {
+      /* unknown charset: fall through */
+    }
+  }
+  return buf.toString("utf8");
 }
 
 function findPart(part: GmailPart | undefined, mime: string): string | null {
   if (!part) return null;
-  if (part.mimeType === mime && part.body?.data) return decode(part.body.data);
+  if (part.mimeType === mime && part.body?.data) return decode(part);
   for (const child of part.parts ?? []) {
     const found = findPart(child, mime);
     if (found !== null) return found;
@@ -78,9 +93,12 @@ function htmlToText(html: string): string {
 }
 
 export function parseMessage(raw: GmailRawMessage): ParsedMessage {
-  const headers = new Map<string, string>();
-  for (const h of raw.payload?.headers ?? []) headers.set(h.name.toLowerCase(), h.value);
-  const h = (name: string) => headers.get(name.toLowerCase());
+  const headers = new Map<string, string[]>();
+  for (const hd of raw.payload?.headers ?? []) {
+    const key = hd.name.toLowerCase();
+    headers.set(key, [...(headers.get(key) ?? []), hd.value]);
+  }
+  const h = (name: string) => headers.get(name.toLowerCase())?.[0];
 
   const plain = findPart(raw.payload, "text/plain");
   const html = plain === null ? findPart(raw.payload, "text/html") : null;
@@ -90,14 +108,18 @@ export function parseMessage(raw: GmailRawMessage): ParsedMessage {
   return {
     from,
     to: addresses(h("to")),
-    deliveredTo: addresses(h("delivered-to"))[0] ?? null,
+    cc: addresses(h("cc")),
+    deliveredTo: (headers.get("delivered-to") ?? []).flatMap((v) => addresses(v)),
     threadId: raw.threadId,
     messageId: raw.id,
     labels: raw.labelIds ?? [],
     date: new Date(Number(raw.internalDate) || Date.parse(h("date") ?? "") || Date.now()),
     subject: h("subject") ?? "",
-    text: stripQuoted(body).slice(0, MAX_BODY),
-    bulk: h("list-unsubscribe") !== undefined || /^no-?reply@/.test(from),
+    text: stripQuoted(body.replace(/\u0000/g, "")).slice(0, MAX_BODY),
+    bulk:
+      h("list-unsubscribe") !== undefined ||
+      /^(bulk|list)$/i.test(h("precedence")?.trim() ?? "") ||
+      /^no-?reply@/.test(from),
     automated: h("x-dovetails-automated") === "1",
   };
 }

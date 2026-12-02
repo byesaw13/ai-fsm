@@ -64,6 +64,9 @@ describe.skipIf(!RUN)("syncGmail", () => {
   let listIds: string[];
   let historyIds: string[];
   let historyStatus: number;
+  let failIds: string[];
+  let moreListPages: boolean;
+  let moreHistoryPages: boolean;
   let tokenStatus: number;
   const clientEmail = `${tag}@client.test`;
 
@@ -86,14 +89,19 @@ describe.skipIf(!RUN)("syncGmail", () => {
           return new Response(
             JSON.stringify({
               historyId: "600",
+              ...(moreHistoryPages ? { nextPageToken: "more" } : {}),
               history: [{ messagesAdded: historyIds.map((id) => ({ message: { id } })) }],
             }),
             { status: 200 },
           );
         }
         if (url.includes("/messages?")) {
-          return new Response(JSON.stringify({ messages: listIds.map((id) => ({ id })) }), { status: 200 });
+          return new Response(JSON.stringify({
+              messages: listIds.map((id) => ({ id })),
+              ...(moreListPages ? { nextPageToken: "more" } : {}),
+            }), { status: 200 });
         }
+        if (failIds.some((id) => url.includes(`/messages/${id}?`))) return new Response("{}", { status: 500 });
         const m = /\/messages\/([^?]+)\?format=full/.exec(url);
         if (m && messages[m[1]]) return new Response(JSON.stringify(toRaw(messages[m[1]])), { status: 200 });
         return new Response("{}", { status: 404 });
@@ -145,6 +153,9 @@ describe.skipIf(!RUN)("syncGmail", () => {
     listIds = [];
     historyIds = [];
     historyStatus = 200;
+    failIds = [];
+    moreListPages = false;
+    moreHistoryPages = false;
     tokenStatus = 200;
     stub();
   });
@@ -166,7 +177,10 @@ describe.skipIf(!RUN)("syncGmail", () => {
     listIds = [m.id];
     const result = await syncGmail(accountId);
     expect(result).toEqual({ logged: 1, skipped: 0 });
-    expect(calls.some((u) => u.includes("q=newer_than%3A30d"))).toBe(true);
+    const listUrl = decodeURIComponent(calls.find((u) => u.includes("/messages?")) ?? "").replace(/\+/g, " ");
+    expect(listUrl).toContain(
+      "q=newer_than:30d -in:spam -in:trash -in:drafts -category:promotions -category:social -category:forums",
+    );
     const [r] = await logs();
     expect(r).toMatchObject({
       channel: "email",
@@ -202,7 +216,8 @@ describe.skipIf(!RUN)("syncGmail", () => {
     add(m);
     listIds = [m.id];
     expect(await syncGmail(accountId)).toEqual({ logged: 1, skipped: 0 });
-    expect(calls.some((u) => u.includes("q=newer_than%3A2d"))).toBe(true);
+    const listUrl = decodeURIComponent(calls.find((u) => u.includes("/messages?")) ?? "").replace(/\+/g, " ");
+    expect(listUrl).toContain("q=newer_than:2d -in:spam -in:trash -in:drafts");
     expect((await row()).config.history_id).toBe("500");
   });
 
@@ -267,6 +282,62 @@ describe.skipIf(!RUN)("syncGmail", () => {
     listIds = [m.id];
     expect(await syncGmail(accountId)).toEqual({ logged: 0, skipped: 1 });
     expect(await logs()).toHaveLength(0);
+  });
+
+  it("recipient_address is the business alias from To, not just Delivered-To", async () => {
+    await setRow(null);
+    const m = msg("alias", { from: clientEmail, to: "hello@mydovetails.com" });
+    add(m);
+    listIds = [m.id];
+    await syncGmail(accountId);
+    const [r] = await logs();
+    expect(r.recipient_address).toBe("hello@mydovetails.com");
+  });
+
+  it("a page-cap hit warns and sets status_detail, and still stores the mailbox history id", async () => {
+    await setRow(null);
+    const m = msg("cap", { from: clientEmail, to: MAILBOX });
+    add(m);
+    listIds = [m.id];
+    moreListPages = true;
+    const lines: string[] = [];
+    const restore = _setWriter((l) => lines.push(l));
+    await syncGmail(accountId);
+    restore();
+    expect(lines.some((l) => l.includes("gmail sync hit its page cap"))).toBe(true);
+    const r = await row();
+    expect(r.status).toBe("connected");
+    expect(r.status_detail).toContain("More mail is waiting");
+    expect(r.config.history_id).toBe("500");
+  });
+
+  it("a history walk with pages pending keeps the old history id", async () => {
+    await setRow("400");
+    const m = msg("hp", { from: clientEmail, to: MAILBOX });
+    add(m);
+    historyIds = [m.id];
+    moreHistoryPages = true;
+    await syncGmail(accountId);
+    const r = await row();
+    expect(r.config.history_id).toBe("400");
+    expect(r.status_detail).toContain("More mail is waiting");
+    expect(await logs()).toHaveLength(1);
+  });
+
+  it("one message that fails to load is skipped and the run still advances", async () => {
+    await setRow("400");
+    const bad = msg("bad", { from: clientEmail, to: MAILBOX });
+    const good = msg("good", { from: clientEmail, to: MAILBOX, text: "hi\u0000there" });
+    add(bad, good);
+    historyIds = [bad.id, good.id];
+    failIds = [bad.id];
+    expect(await syncGmail(accountId)).toEqual({ logged: 1, skipped: 1 });
+    const r = await row();
+    expect(r.status).toBe("connected");
+    expect(r.config.history_id).toBe("600");
+    const [l] = await logs();
+    expect(l.external_id).toBe(good.id);
+    expect(l.body_preview).toBe("hithere");
   });
 
   it("a refused token refresh marks the row error, does not throw, keeps history id", async () => {
