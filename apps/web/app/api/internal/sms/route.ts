@@ -7,6 +7,7 @@ import { randomUUID } from "crypto";
 import { normalizePhone } from "@/lib/phone";
 import { getClientContext } from "@/lib/sms/context";
 import { classifySms, type SmsClassification } from "@/lib/sms/classify";
+import { phoneDigits } from "@/lib/clients/match";
 import { logCommunication } from "@/lib/communications-log";
 import { detectSmsKeyword, replyForSmsKeyword, type SmsKeyword } from "@/lib/sms/keywords";
 import { SMS_CONSENT_TEXT } from "@/lib/sms/consent";
@@ -94,6 +95,7 @@ async function handleSmsKeyword(opts: {
 
   // Claim idempotency BEFORE consent updates / auto-reply (same pattern as normal path).
   const claimId = await logCommunication({
+    counterpartAddress: phoneDigits(phone),
     accountId,
     channel: "sms",
     direction: "inbound",
@@ -149,6 +151,7 @@ async function handleSmsKeyword(opts: {
     autoReplied = sendResult.ok;
     if (sendResult.ok) {
       await logOutboundSms({
+          phone,
         accountId,
         clientId,
         bodyPreview: reply.slice(0, 1000),
@@ -337,6 +340,7 @@ export async function POST(req: NextRequest) {
     // Claim the inbound id before any visit update or reply, so a second
     // delivery of the same webhook cannot confirm twice or text twice.
     const claimId = await logCommunication({
+    counterpartAddress: phoneDigits(phone),
       accountId,
       channel: "sms",
       direction: "inbound",
@@ -380,6 +384,7 @@ export async function POST(req: NextRequest) {
       autoReplied = sendResult.ok;
       if (sendResult.ok) {
         await logOutboundSms({
+          phone,
           accountId,
           clientId: existing.id,
           bodyPreview: reply.slice(0, 1000),
@@ -429,6 +434,7 @@ export async function POST(req: NextRequest) {
   // Still log the inbound and notify the owner so human follow-up is possible.
   if (existing && existing.sms_consent === false && existing.sms_consent_at != null) {
     const claimId = await logCommunication({
+    counterpartAddress: phoneDigits(phone),
       accountId,
       channel: "sms",
       direction: "inbound",
@@ -509,6 +515,7 @@ export async function POST(req: NextRequest) {
   // claimed it, bail before creating jobs/action items. The job_id is back-
   // filled after routing.
   const commsId = await logCommunication({
+    counterpartAddress: phoneDigits(phone),
     accountId,
     channel: "sms",
     direction: "inbound",

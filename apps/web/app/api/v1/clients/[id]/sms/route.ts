@@ -148,6 +148,7 @@ export const POST = withRole(
 
     if (!sendResult.ok) {
       await logOutboundSms({
+      phone,
         accountId: session.accountId,
         clientId,
         jobId,
@@ -175,6 +176,7 @@ export const POST = withRole(
     }
 
     const commsId = await logOutboundSms({
+      phone,
       accountId: session.accountId,
       clientId,
       jobId,

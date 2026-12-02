@@ -28,6 +28,9 @@ describe("logCommunication", () => {
       bodyPreview: "Preview text",
       initiatedBy: "user-1",
       externalId: "provider-1",
+      counterpartAddress: "pat@example.test",
+      threadRef: "thread-1",
+      recipientAddress: "jobs@example.test",
     });
 
     expect(mockQuery).toHaveBeenCalledTimes(1);
@@ -46,6 +49,9 @@ describe("logCommunication", () => {
       "provider-1",
       null,
       null,
+      "pat@example.test",
+      "thread-1",
+      "jobs@example.test",
     ]);
   });
 
@@ -73,6 +79,9 @@ describe("logCommunication", () => {
       null,
       null,
       null,
+      null,
+      null,
+      null,
     ]);
   });
 
@@ -91,7 +100,7 @@ describe("logCommunication", () => {
 
     expect(id).toBe("log-1");
     const params = mockQuery.mock.calls[0][1] as unknown[];
-    expect(params.slice(-2)).toEqual([240, at]);
+    expect(params.slice(11, 13)).toEqual([240, at]);
     expect(mockQuery.mock.calls[0][0]).toContain("COALESCE($13, now())");
   });
 });

@@ -1,6 +1,7 @@
 import { query, queryOne } from "@/lib/db";
 import { logCommunication } from "@/lib/communications-log";
 import { normalizePhone } from "@/lib/phone";
+import { phoneDigits } from "@/lib/clients/match";
 
 /**
  * SQL predicate (clients aliased `c`): true when the client may receive a text
@@ -85,6 +86,8 @@ export async function logOutboundSms(opts: {
   outcome: OutboundSmsOutcome;
   externalId?: string | null;
   initiatedBy?: string | null;
+  /** Who the text went to, in any format; stored as 10 digits. */
+  phone?: string | null;
 }): Promise<string | null> {
   return logCommunication({
     accountId: opts.accountId,
@@ -96,6 +99,7 @@ export async function logOutboundSms(opts: {
     bodyPreview: opts.bodyPreview?.slice(0, 1000) ?? null,
     externalId: opts.externalId ?? null,
     initiatedBy: opts.initiatedBy ?? null,
+    counterpartAddress: phoneDigits(opts.phone),
   });
 }
 

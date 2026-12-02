@@ -13,6 +13,7 @@ import { wasSentFromOutbox } from "@/lib/db/phone";
 import { logCommunication } from "@/lib/communications-log";
 import { emitAttentionEvent } from "@/lib/attention/emit";
 import { formatPhoneDisplay, normalizePhone } from "@/lib/phone";
+import { phoneDigits } from "@/lib/clients/match";
 import { findActiveJobForClient, findClientByPhone } from "@/lib/sms/outbound";
 
 export function phoneAppAuthorized(req: NextRequest): boolean {
@@ -78,6 +79,7 @@ export async function ingestCall(accountId: string, event: PhoneCallEvent): Prom
     clientId: client.id,
     jobId,
     externalId: `phone-call:${event.id}`,
+    counterpartAddress: phoneDigits(phone),
     durationSeconds: Math.max(0, Math.round(event.durationSeconds)),
     occurredAt: event.startedAt,
   });
@@ -134,6 +136,7 @@ export async function ingestOwnText(
     bodyPreview: body.slice(0, 1000),
     initiatedBy: ownerUserId,
     externalId: `phone-sms-out:${event.id}`,
+    counterpartAddress: phoneDigits(phone),
     occurredAt: event.sentAt,
   });
   return logId ? "logged" : "duplicate";

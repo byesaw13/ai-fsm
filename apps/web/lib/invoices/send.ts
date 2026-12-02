@@ -211,6 +211,7 @@ export async function sendInvoice(session: AuthSession, id: string): Promise<Sen
       });
       const sms = await sendSmsViaGateway({ phone: textPhone, message: smsBody });
       await logOutboundSms({
+        phone: textPhone,
         accountId: session.accountId,
         clientId: inv.client_id,
         jobId: inv.job_id,

@@ -29,6 +29,7 @@ describe("logOutboundSms", () => {
       outcome: "sent",
       externalId: "msg-1",
       initiatedBy: "user-1",
+      phone: "+1 (603) 555-1234",
     });
     expect(id).toBe("comm-1");
     expect(mockLogCommunication).toHaveBeenCalledWith(
@@ -38,6 +39,7 @@ describe("logOutboundSms", () => {
         outcome: "sent",
         bodyPreview: "Hello",
         externalId: "msg-1",
+        counterpartAddress: "6035551234",
       })
     );
   });

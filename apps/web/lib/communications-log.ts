@@ -25,6 +25,12 @@ export interface LogCommunicationOpts {
   durationSeconds?: number | null;
   /** When it happened, if not now (calls and texts read from the phone's logs). */
   occurredAt?: Date | null;
+  /** Who it was with: sms/phone the 10-digit phoneDigits() form, email the lowercased address. */
+  counterpartAddress?: string | null;
+  /** Email: the Gmail threadId. */
+  threadRef?: string | null;
+  /** Email: the alias the message was sent to. */
+  recipientAddress?: string | null;
 }
 
 /**
@@ -38,8 +44,8 @@ export async function logCommunication(opts: LogCommunicationOpts): Promise<stri
     `INSERT INTO communications_log
        (account_id, channel, direction, outcome, client_id, booking_request_id,
         job_id, visit_id, body_preview, initiated_by, external_id,
-        duration_seconds, created_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13, now()))
+        duration_seconds, created_at, counterpart_address, thread_ref, recipient_address)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,COALESCE($13, now()),$14,$15,$16)
      ON CONFLICT (account_id, external_id) WHERE external_id IS NOT NULL DO NOTHING
      RETURNING id`,
     [
@@ -56,6 +62,9 @@ export async function logCommunication(opts: LogCommunicationOpts): Promise<stri
       opts.externalId ?? null,
       opts.durationSeconds ?? null,
       opts.occurredAt ?? null,
+      opts.counterpartAddress ?? null,
+      opts.threadRef ?? null,
+      opts.recipientAddress ?? null,
     ]
   );
   return rows[0]?.id ?? null;

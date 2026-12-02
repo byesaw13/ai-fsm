@@ -77,6 +77,7 @@ export const POST = withAuth(async (request: NextRequest, session: AuthSession) 
     });
     const sms = await sendSmsViaGateway({ phone, message });
     await logOutboundSms({
+      phone,
       accountId: session.accountId,
       clientId: visit.client_id,
       jobId: visit.job_id,

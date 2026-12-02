@@ -190,6 +190,7 @@ export async function POST(req: NextRequest) {
       : "SMS sent from phone (text not provided by gateway)");
 
   const commsId = await logOutboundSms({
+    phone: normalized,
     accountId,
     clientId,
     jobId,

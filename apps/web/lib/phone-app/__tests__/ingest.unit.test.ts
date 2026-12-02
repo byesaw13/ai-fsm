@@ -72,6 +72,7 @@ describe("ingestCall", () => {
         clientId: "client-1",
         jobId: "job-1",
         externalId: "phone-call:dev1:42",
+        counterpartAddress: "6035550142",
         occurredAt: call.startedAt,
         durationSeconds: 0,
       }),
@@ -118,11 +119,12 @@ describe("ingestOwnText", () => {
   it("logs a text the owner typed to a customer, as sent by the owner", async () => {
     m.findClientByPhone.mockResolvedValue({ id: "client-1", name: "Pat Lee", phone: null });
     m.logCommunication.mockResolvedValue("log-3");
-    expect(await ingestOwnText("acct", "owner-1", text)).toBe("logged");
+    expect(await ingestOwnText("acct", "owner-1", { ...text, phone: "+1 (603) 555-0142" })).toBe("logged");
     expect(m.logCommunication).toHaveBeenCalledWith(
       expect.objectContaining({
         channel: "sms",
         direction: "outbound",
+        counterpartAddress: "6035550142",
         initiatedBy: "owner-1",
         externalId: "phone-sms-out:dev1:sms:9",
         occurredAt: text.sentAt,

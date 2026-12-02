@@ -183,6 +183,7 @@ export const POST = withRole(["owner", "admin"], async (request, session) => {
         const estimateRef = id.slice(0, 8).toUpperCase();
         const sms = await sendSmsViaGateway({ phone: textPhone, message: quoteReadyText(estimateRef, viewUrl) });
         await logOutboundSms({
+          phone: textPhone,
           accountId: session.accountId,
           clientId: est.client_id,
           jobId: est.job_id,
@@ -349,6 +350,7 @@ export const POST = withRole(["owner", "admin"], async (request, session) => {
         const smsBody = quoteReadyText(estimateRef, viewUrl);
         const sms = await sendSmsViaGateway({ phone: textPhone, message: smsBody });
         await logOutboundSms({
+          phone: textPhone,
           accountId: session.accountId,
           clientId: est.client_id,
           jobId: est.job_id,

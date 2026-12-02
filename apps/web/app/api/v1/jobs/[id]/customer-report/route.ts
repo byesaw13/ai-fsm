@@ -162,6 +162,7 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
     const message = `Dovetails: ${report.title} is done. Photos and details: ${url} Reply STOP to opt out.`;
     const sent = await sendSmsViaGateway({ phone, message });
     await logOutboundSms({
+      phone,
       accountId: session.accountId, clientId: r.clientId, jobId, bodyPreview: message,
       outcome: sent.ok ? "sent" : "failed", initiatedBy: session.userId,
     });
