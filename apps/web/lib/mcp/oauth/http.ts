@@ -1,6 +1,7 @@
 import { secretsMatch, sha256Hex } from "./crypto";
 import { getClient, type OAuthClient } from "./store";
 import { clientKey } from "@/lib/rate-limit";
+import { readCappedText } from "@/lib/http/body";
 
 /**
  * Responses shared by the OAuth endpoints. Token-bearing responses are never
@@ -47,20 +48,12 @@ export function oauthRateLimitKey(req: Request): string {
   return clientKey(req);
 }
 
-/** Refuse before reading when Content-Length already says the body is too big. */
-export function declaredTooLarge(req: Request, maxBytes: number): boolean {
-  const length = Number(req.headers.get("content-length") ?? "0");
-  return Number.isFinite(length) && length > maxBytes;
-}
-
 /** Parse an application/x-www-form-urlencoded body (RFC 6749 3.2), size-capped. */
 export async function readForm(req: Request): Promise<URLSearchParams | null> {
   const type = req.headers.get("content-type") ?? "";
   if (!/^application\/x-www-form-urlencoded\b/i.test(type)) return null;
-  if (declaredTooLarge(req, MAX_FORM_BYTES)) return null;
-  const text = await req.text();
-  if (text.length > MAX_FORM_BYTES) return null;
-  return new URLSearchParams(text);
+  const body = await readCappedText(req, MAX_FORM_BYTES);
+  return body.ok ? new URLSearchParams(body.text) : null;
 }
 
 /** A form parameter, or null when absent. Repeated parameters are an error (RFC 6749 3.1). */

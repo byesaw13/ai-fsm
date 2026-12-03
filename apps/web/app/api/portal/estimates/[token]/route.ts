@@ -8,6 +8,7 @@ import { recordOptionChoice } from "@/lib/estimates/option-choice";
 import { recordAddOnChoice } from "@/lib/estimates/add-on-choice";
 import { requestDepositAfterApproval } from "@/lib/estimates/deposit-request";
 import { logger } from "@/lib/logger";
+import { readJsonCapped } from "@/lib/http/body";
 
 export const dynamic = "force-dynamic";
 
@@ -116,8 +117,9 @@ export async function POST(
     );
   }
 
-  const body = await request.json().catch(() => null);
-  const parsed = respondBody.safeParse(body);
+  const read = await readJsonCapped(request);
+  if (!read.ok && read.status === 413) return NextResponse.json({ error: "Request too large" }, { status: 413 });
+  const parsed = respondBody.safeParse(read.ok ? read.value : null);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid request" }, { status: 422 });
   }

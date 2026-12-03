@@ -8,6 +8,7 @@ import { isSmsGatewayConfigured, sendSmsViaGateway } from "@/lib/sms/gateway";
 import { checkRateLimit, getClientIp, LOGIN_RATE_LIMIT, RECIPIENT_SEND_LIMIT } from "@/lib/rate-limit";
 import { logger } from "@/lib/logger";
 import { CLIENT_CAN_RECEIVE_REQUESTED_SMS_SQL } from "@/lib/sms/outbound";
+import { readJsonCapped } from "@/lib/http/body";
 
 const schema = z.union([
   z.object({ email: z.string().email() }),
@@ -42,15 +43,16 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
+  const read = await readJsonCapped(request);
+  if (!read.ok) {
     return NextResponse.json(
-      { error: { code: "INVALID_JSON", message: "Invalid request body", traceId } },
-      { status: 400 }
+      read.status === 413
+        ? { error: { code: "PAYLOAD_TOO_LARGE", message: "Request too large", traceId } }
+        : { error: { code: "INVALID_JSON", message: "Invalid request body", traceId } },
+      { status: read.status }
     );
   }
+  const body = read.value;
 
   const parsed = schema.safeParse(body);
   if (!parsed.success) {

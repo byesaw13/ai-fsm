@@ -12,6 +12,7 @@ import {
   peekRateLimit,
 } from "@/lib/rate-limit";
 import { logger } from "@/lib/logger";
+import { readJsonCapped } from "@/lib/http/body";
 
 export const dynamic = "force-dynamic";
 
@@ -67,9 +68,22 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  const read = await readJsonCapped(request);
+  if (!read.ok) {
+    return NextResponse.json(
+      {
+        error: {
+          code: read.status === 413 ? "PAYLOAD_TOO_LARGE" : "INVALID_JSON",
+          message: read.status === 413 ? "Request too large" : "Invalid request body",
+          traceId,
+        },
+      },
+      { status: read.status }
+    );
+  }
+
   try {
-    const body = await request.json();
-    const parseResult = loginSchema.safeParse(body);
+    const parseResult = loginSchema.safeParse(read.value);
     
     if (!parseResult.success) {
       return NextResponse.json(

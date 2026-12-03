@@ -2,9 +2,10 @@ import { OAuthClientMetadataSchema } from "@modelcontextprotocol/sdk/shared/auth
 import { logger } from "@/lib/logger";
 import { clientNames, validateRedirectUris } from "@/lib/mcp/oauth/client-metadata";
 import { publicBaseUrl } from "@/lib/mcp/oauth/config";
-import { declaredTooLarge, notConfigured, oauthError, oauthJson, oauthRateLimitKey, preflight } from "@/lib/mcp/oauth/http";
+import { notConfigured, oauthError, oauthJson, oauthRateLimitKey, preflight } from "@/lib/mcp/oauth/http";
 import { registerClient, type AuthMethod } from "@/lib/mcp/oauth/store";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { readCappedText } from "@/lib/http/body";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,6 +16,20 @@ const AUTH_METHODS: readonly AuthMethod[] = ["none", "client_secret_post", "clie
 const GRANT_TYPES = ["authorization_code", "refresh_token"];
 
 const badMetadata = (description: string) => oauthError("invalid_client_metadata", description);
+
+// The SDK schema leaves its lists unbounded (zod advisory GHSA-mrhx-c7xc-m3w5);
+// bound them before it parses anything.
+const MAX_LIST_ITEMS = 10;
+const LIST_FIELDS = ["redirect_uris", "grant_types", "response_types", "contacts"] as const;
+
+function overlongList(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object") return null;
+  for (const field of LIST_FIELDS) {
+    const value = (raw as Record<string, unknown>)[field];
+    if (Array.isArray(value) && value.length > MAX_LIST_ITEMS) return field;
+  }
+  return null;
+}
 
 /**
  * RFC 7591 dynamic client registration, as the MCP authorization spec
@@ -32,15 +47,18 @@ export async function POST(req: Request): Promise<Response> {
     });
   }
 
-  if (declaredTooLarge(req, MAX_BODY_CHARS)) return badMetadata("Registration request is too large");
-  const text = await req.text();
-  if (text.length > MAX_BODY_CHARS) return badMetadata("Registration request is too large");
+  const read = await readCappedText(req, MAX_BODY_CHARS);
+  // RFC 7591 reports every metadata problem as a 400 invalid_client_metadata.
+  if (!read.ok) return badMetadata(read.status === 413 ? "Registration request is too large" : "Send the app metadata as JSON");
+  const text = read.text;
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
     return badMetadata("Send the app metadata as JSON");
   }
+  const tooLong = overlongList(raw);
+  if (tooLong) return badMetadata(`${tooLong} may list at most ${MAX_LIST_ITEMS} values`);
   const parsed = OAuthClientMetadataSchema.safeParse(raw);
   if (!parsed.success) return badMetadata("App metadata is not valid");
   const meta = parsed.data;

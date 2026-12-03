@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { createPortalSession, PORTAL_SESSION_COOKIE } from "@/lib/portal/session";
 import { appUrl } from "@/lib/email/mailer";
+import { readJsonCapped } from "@/lib/http/body";
 
 const SESSION_DAYS = 30;
 
@@ -9,7 +10,9 @@ const SESSION_DAYS = 30;
 // Called from the /portal/auth/confirm page after explicit user interaction,
 // ensuring prefetchers and email scanners never burn the token.
 export async function POST(request: NextRequest) {
-  const { token } = await request.json().catch(() => ({ token: null }));
+  const read = await readJsonCapped(request);
+  if (!read.ok && read.status === 413) return NextResponse.json({ error: "Request too large" }, { status: 413 });
+  const token = read.ok && read.value && typeof read.value === "object" ? (read.value as { token?: unknown }).token : null;
 
   if (!token) {
     return NextResponse.redirect(new URL("/portal/login?error=invalid", appUrl()));

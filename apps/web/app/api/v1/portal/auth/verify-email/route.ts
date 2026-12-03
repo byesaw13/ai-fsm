@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getPool, queryOne } from "@/lib/db";
 import { appUrl } from "@/lib/email/mailer";
 import { appendAuditLog } from "@/lib/db/audit";
+import { readJsonCapped } from "@/lib/http/body";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +28,9 @@ export async function GET(request: NextRequest) {
 
 /** POST { token } — applies a portal email change (TASK-161). */
 export async function POST(request: NextRequest) {
-  const { token } = await request.json().catch(() => ({ token: null }));
+  const read = await readJsonCapped(request);
+  if (!read.ok && read.status === 413) return NextResponse.json({ error: "Request too large" }, { status: 413 });
+  const token = read.ok && read.value && typeof read.value === "object" ? (read.value as { token?: unknown }).token : null;
   if (typeof token !== "string" || !TOKEN.test(token)) {
     return NextResponse.redirect(new URL("/portal/login?error=invalid", appUrl()));
   }
