@@ -6,6 +6,7 @@ import { createIntakeRecords } from "@/lib/intake/records";
 import { requirePortalClient } from "@/lib/portal/guard";
 import { checkRateLimit, getClientIp, BOOKING_RATE_LIMIT } from "@/lib/rate-limit";
 import { logger } from "@/lib/logger";
+import { readJsonCapped } from "@/lib/http/body";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +37,9 @@ export async function POST(
   const rl = checkRateLimit(`portal-request:${client.id}:${getClientIp(request)}`, BOOKING_RATE_LIMIT);
   if (!rl.allowed) return NextResponse.json({ error: "Too many requests. Try again later." }, { status: 429 });
 
-  const parsed = schema.safeParse(await request.json().catch(() => null));
+  const read = await readJsonCapped(request);
+  if (!read.ok && read.status === 413) return NextResponse.json({ error: "Request too large" }, { status: 413 });
+  const parsed = schema.safeParse(read.ok ? read.value : null);
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid request" }, { status: 400 });
   }

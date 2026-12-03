@@ -751,6 +751,7 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
             method: "POST",
             headers: {
               "content-type": "application/json",
+              "x-real-ip": "172.30.10.2", // cloudflared, the trusted tunnel peer
               "cf-connecting-ip": "203.0.113.9",
               "x-forwarded-for": `198.51.100.${i}, 203.0.113.9`,
             },

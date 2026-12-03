@@ -8,6 +8,7 @@ import { createJobFromEstimate, getAccountOwnerUserId } from "@/lib/estimates/cr
 import { createApprovalArtifacts } from "@/lib/estimates/approve";
 import { requestDepositAfterApproval } from "@/lib/estimates/deposit-request";
 import { advanceBookingRequestForEstimate } from "@/lib/booking-requests/advance-stage";
+import { readCappedText } from "@/lib/http/body";
 
 export const dynamic = "force-dynamic";
 
@@ -34,17 +35,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   let action: string | null = null;
   let token: string | null = null;
 
+  const read = await readCappedText(request);
+  if (!read.ok && read.status === 413) return NextResponse.json({ error: "Request too large" }, { status: 413 });
+  if (!read.ok) return NextResponse.redirect(errorUrl);
+
   const ct = request.headers.get("content-type") ?? "";
   if (ct.includes("application/x-www-form-urlencoded")) {
-    const text = await request.text();
-    const params = new URLSearchParams(text);
+    const params = new URLSearchParams(read.text);
     action = params.get("action");
     token = params.get("token");
   } else {
     try {
-      const body = await request.json() as { action?: string; token?: string };
-      action = body.action ?? null;
-      token = body.token ?? null;
+      const body = JSON.parse(read.text) as { action?: string; token?: string };
+      action = typeof body?.action === "string" ? body.action : null;
+      token = typeof body?.token === "string" ? body.token : null;
     } catch {
       return NextResponse.redirect(errorUrl);
     }

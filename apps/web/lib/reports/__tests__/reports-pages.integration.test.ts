@@ -13,7 +13,7 @@ describe.skipIf(!RUN)("reports pages render", () => {
   beforeAll(async () => {
     const login = await fetch(`${BASE_URL}/api/v1/auth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-forwarded-for": `it-reports-pages-${randomUUID()}` },
+      headers: { "Content-Type": "application/json", "x-real-ip": `it-reports-pages-${randomUUID()}` },
       body: JSON.stringify({ email: "admin@test.com", password: "password" }),
     });
     expect(login.status).toBe(200);

@@ -9,6 +9,9 @@
  * for Redis sorted-set operations (see ADR-008 for details).
  */
 
+import { isIP } from "node:net";
+import { logger } from "@/lib/logger";
+
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
 /* ------------------------------------------------------------------ */
@@ -34,6 +37,10 @@ export interface RateLimitResult {
 
 const store = new Map<string, number[]>();
 
+// Longest window any caller has used; the background prune keeps hits this old.
+// (It used to drop everything older than 15 minutes, so hourly limits reset early.)
+let longestWindowSeconds = 15 * 60;
+
 // Periodically prune keys that have had no activity to prevent unbounded growth.
 // 10-minute sweep is generous – idle keys naturally shrink on next access too.
 const PRUNE_INTERVAL_MS = 10 * 60 * 1000;
@@ -45,8 +52,7 @@ function ensurePruneTimer(): void {
   pruneTimer = setInterval(() => {
     const nowSeconds = Math.floor(Date.now() / 1000);
     for (const [key, timestamps] of store.entries()) {
-      // Prune all entries (longest window we have is 15 min = 900 s)
-      const fresh = timestamps.filter((t) => nowSeconds - t < 900);
+      const fresh = timestamps.filter((t) => nowSeconds - t < longestWindowSeconds);
       if (fresh.length === 0) {
         store.delete(key);
       } else {
@@ -75,6 +81,7 @@ export function checkRateLimit(
   config: RateLimitConfig
 ): RateLimitResult {
   ensurePruneTimer();
+  if (config.windowSeconds > longestWindowSeconds) longestWindowSeconds = config.windowSeconds;
 
   const nowSeconds = Math.floor(Date.now() / 1000);
   const windowStart = nowSeconds - config.windowSeconds;
@@ -95,15 +102,55 @@ export function checkRateLimit(
 }
 
 /**
- * Extract the best-effort client IP from request headers.
- * Trusts X-Forwarded-For (set by reverse proxies like nginx).
+ * Give back the most recent hit on `key`: reserve with `checkRateLimit` before
+ * any await, then release when the outcome should not count (e.g. a login that
+ * did not fail).
+ */
+export function releaseRateLimit(key: string): void {
+  store.get(key)?.pop();
+}
+
+/* ------------------------------------------------------------------ */
+/*  Client identity                                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Proxy peers allowed to name the client through CF-Connecting-IP: the
+ * tunnel's cloudflared on the `tunnel_edge` network (see ~/docker/CLAUDE.md).
+ * Exact addresses only, never a subnet (that would include the bridge gateway).
+ */
+function isTrustedProxy(ip: string): boolean {
+  return (process.env.TRUSTED_PROXY_IPS || "172.30.10.2").split(",").map((s) => s.trim()).includes(ip);
+}
+
+let lastUnknownWarnMs = 0;
+
+/**
+ * Rate-limit key for the client behind this request.
+ *
+ * nginx-proxy-manager overwrites X-Real-IP with its socket peer. Tunnel traffic
+ * reaches NPM from cloudflared, so for that one peer the real client is the
+ * CF-Connecting-IP the Cloudflare edge set. Anyone else (LAN, direct hits on
+ * NPM's published ports) is keyed on their own address, whatever headers they
+ * send. X-Forwarded-For is client-controlled and never read.
  */
 export function getClientIp(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0].trim();
+  const peer = request.headers.get("x-real-ip")?.trim();
+  if (!peer) {
+    const now = Date.now();
+    if (now - lastUnknownWarnMs > 60_000) {
+      lastUnknownWarnMs = now;
+      logger.warn("Rate limit: request without X-Real-IP; using the shared \"unknown\" key", {
+        path: new URL(request.url).pathname,
+      });
+    }
+    return "unknown";
   }
-  return request.headers.get("x-real-ip") ?? "unknown";
+  if (isTrustedProxy(peer)) {
+    const cf = request.headers.get("cf-connecting-ip")?.trim();
+    if (cf && isIP(cf)) return cf;
+  }
+  return peer;
 }
 
 /* ------------------------------------------------------------------ */
@@ -126,6 +173,30 @@ export const SENSITIVE_RATE_LIMIT: RateLimitConfig = {
 export const GENERAL_RATE_LIMIT: RateLimitConfig = {
   limit: 120,
   windowSeconds: 60,
+};
+
+/** Owner alert: more than 20 failed logins on one account in an hour. */
+export const LOGIN_BURST_ALERT_LIMIT: RateLimitConfig = {
+  limit: 20,
+  windowSeconds: 60 * 60,
+};
+
+/**
+ * Count a failed login against the account it targeted. Returns true exactly
+ * when an owner alert should go out now: past LOGIN_BURST_ALERT_LIMIT, at most
+ * once an hour. Synchronous on purpose: the "alerted" mark is recorded before
+ * the caller awaits the send, so two failures crossing the line together send
+ * one alert. Never blocks a login.
+ */
+export function shouldAlertLoginBurst(accountKey: string): boolean {
+  if (checkRateLimit(`login-burst:${accountKey}`, LOGIN_BURST_ALERT_LIMIT).allowed) return false;
+  return checkRateLimit(`login-burst-alerted:${accountKey}`, { limit: 1, windowSeconds: 60 * 60 }).allowed;
+}
+
+/** Portal sign-in links: 5 per hour per recipient email or phone */
+export const RECIPIENT_SEND_LIMIT: RateLimitConfig = {
+  limit: 5,
+  windowSeconds: 60 * 60,
 };
 
 /** Public booking form: 10 submissions per hour per IP */

@@ -9,6 +9,7 @@ import { checkRateLimit, getClientIp, SENSITIVE_RATE_LIMIT } from "@/lib/rate-li
 import { logger } from "@/lib/logger";
 import { BUSINESS_PHONE_DISPLAY, SMS_CONSENT_TEXT } from "@/lib/sms/consent";
 import { appendAuditLog } from "@/lib/db/audit";
+import { readJsonCapped } from "@/lib/http/body";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +43,9 @@ export async function PATCH(
   const rl = checkRateLimit(`portal-profile:${getClientIp(request)}`, SENSITIVE_RATE_LIMIT);
   if (!rl.allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
 
-  const parsed = schema.safeParse(await request.json().catch(() => null));
+  const read = await readJsonCapped(request);
+  if (!read.ok && read.status === 413) return NextResponse.json({ error: "Request too large" }, { status: 413 });
+  const parsed = schema.safeParse(read.ok ? read.value : null);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid details" }, { status: 400 });
   }

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { compare } from "bcryptjs";
 import { z } from "zod";
-import { query } from "@/lib/db";
+import { getPool, query } from "@/lib/db";
 import { createSession, setSessionCookie } from "@/lib/auth/session";
 import { roleSchema } from "@ai-fsm/domain";
 import { randomUUID } from "crypto";
@@ -9,8 +9,12 @@ import {
   checkRateLimit,
   getClientIp,
   LOGIN_RATE_LIMIT,
+  releaseRateLimit,
+  shouldAlertLoginBurst,
 } from "@/lib/rate-limit";
+import { emitAttentionEvent } from "@/lib/attention/emit";
 import { logger } from "@/lib/logger";
+import { readJsonCapped } from "@/lib/http/body";
 
 export const dynamic = "force-dynamic";
 
@@ -32,37 +36,64 @@ type UserRow = {
 
 export async function POST(request: NextRequest) {
   const traceId = randomUUID();
+  // Browser e2e performs many real logins from localhost; unit tests cover
+  // exact limiter behavior.
+  if (process.env.E2E_DISABLE_LOGIN_RATE_LIMIT === "1") return handleLogin(request, traceId, () => undefined);
 
-  // Rate-limit by IP: 5 attempts per 15 minutes. Browser e2e performs many
-  // real logins from localhost; unit tests cover exact limiter behavior.
-  if (process.env.E2E_DISABLE_LOGIN_RATE_LIMIT !== "1") {
-    const ip = getClientIp(request);
-    const rl = checkRateLimit(`login:${ip}`, LOGIN_RATE_LIMIT);
-    if (!rl.allowed) {
-      return NextResponse.json(
-        {
-          error: {
-            code: "RATE_LIMITED",
-            message: "Too many login attempts. Please try again later.",
-            traceId,
-          },
+  // 5 failed attempts per client per 15 minutes. Every attempt reserves a slot
+  // before any await, so parallel guesses can't all slip past the check; the
+  // slot is given back unless the attempt turns out to be a failed login, so
+  // the owner's own logins never use the limit up.
+  const limitKey = `login:${getClientIp(request)}`;
+  const rl = checkRateLimit(limitKey, LOGIN_RATE_LIMIT);
+  if (!rl.allowed) {
+    releaseRateLimit(limitKey);
+    return NextResponse.json(
+      {
+        error: {
+          code: "RATE_LIMITED",
+          message: "Too many login attempts. Please try again later.",
+          traceId,
         },
-        {
-          status: 429,
-          headers: {
-            "Retry-After": String(rl.resetAt - Math.floor(Date.now() / 1000)),
-            "X-RateLimit-Limit": String(LOGIN_RATE_LIMIT.limit),
-            "X-RateLimit-Remaining": "0",
-            "X-RateLimit-Reset": String(rl.resetAt),
-          },
-        }
-      );
-    }
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(rl.resetAt - Math.floor(Date.now() / 1000)),
+          "X-RateLimit-Limit": String(LOGIN_RATE_LIMIT.limit),
+          "X-RateLimit-Remaining": "0",
+          "X-RateLimit-Reset": String(rl.resetAt),
+        },
+      }
+    );
+  }
+  let failed = false;
+  try {
+    return await handleLogin(request, traceId, () => {
+      failed = true;
+    });
+  } finally {
+    if (!failed) releaseRateLimit(limitKey);
+  }
+}
+
+async function handleLogin(request: NextRequest, traceId: string, recordFailure: () => void): Promise<NextResponse> {
+  const read = await readJsonCapped(request);
+  if (!read.ok) {
+    return NextResponse.json(
+      {
+        error: {
+          code: read.status === 413 ? "PAYLOAD_TOO_LARGE" : "INVALID_JSON",
+          message: read.status === 413 ? "Request too large" : "Invalid request body",
+          traceId,
+        },
+      },
+      { status: read.status }
+    );
   }
 
   try {
-    const body = await request.json();
-    const parseResult = loginSchema.safeParse(body);
+    const parseResult = loginSchema.safeParse(read.value);
     
     if (!parseResult.success) {
       return NextResponse.json(
@@ -89,6 +120,7 @@ export async function POST(request: NextRequest) {
     const user = matches[0];
 
     if (!user) {
+      recordFailure();
       return NextResponse.json(
         {
           error: {
@@ -117,6 +149,8 @@ export async function POST(request: NextRequest) {
     // Verify password
     const passwordValid = await compare(password, user.password_hash);
     if (!passwordValid) {
+      recordFailure();
+      if (shouldAlertLoginBurst(user.id)) await alertLoginBurst(user, traceId);
       return NextResponse.json(
         {
           error: {
@@ -174,5 +208,36 @@ export async function POST(request: NextRequest) {
       },
       { status: 500 }
     );
+  }
+}
+
+/**
+ * One owner alert (push + email + inbox) when an account sees a burst of
+ * failed sign-ins from many addresses. Its own short transaction; never
+ * throws, so the 401 answer is unaffected.
+ */
+async function alertLoginBurst(user: UserRow, traceId: string): Promise<void> {
+  const hour = new Date().toISOString().slice(0, 13);
+  const db = await getPool().connect();
+  try {
+    // emitAttentionEvent uses a SAVEPOINT, which needs a transaction.
+    await db.query("BEGIN");
+    await emitAttentionEvent(db, {
+      accountId: user.account_id,
+      type: "auth.login_burst",
+      entityType: "user",
+      entityId: user.id,
+      title: "Many failed sign-ins on your account",
+      summary: "More than 20 wrong passwords in the last hour. If this wasn't you, change your password.",
+      href: "/app/settings",
+      dedupeKey: `login-burst:${user.id}:${hour}`,
+    });
+    await db.query("COMMIT");
+    logger.warn("Login burst alert raised", { traceId, userId: user.id });
+  } catch (err) {
+    await db.query("ROLLBACK").catch(() => undefined);
+    logger.error("Login burst alert failed (login unaffected)", err, { traceId, userId: user.id });
+  } finally {
+    db.release();
   }
 }

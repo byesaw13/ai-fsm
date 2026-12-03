@@ -1,8 +1,10 @@
+import { escapeFields } from "./escape.js";
 import { formatCents } from "@ai-fsm/money";
 import { BRAND, btn, wrap } from "./layout.js";
 import type { InvoiceEmailData, InvoiceFollowupEmailData } from "./types.js";
 
-export function invoiceEmailHtml(d: InvoiceEmailData): string {
+export function invoiceEmailHtml(data: InvoiceEmailData): string {
+  const d = escapeFields(data);
   if (d.isPaid) {
     const paidRow = d.paidAtStr
       ? `<tr><td style="padding:4px 0;color:#71717a;font-size:13px;">Paid on:</td><td style="padding:4px 0;font-size:13px;">${d.paidAtStr}</td></tr>`
@@ -66,7 +68,8 @@ export function invoiceEmailText(d: InvoiceEmailData): string {
   );
 }
 
-export function invoiceFollowupEmailHtml(d: InvoiceFollowupEmailData): string {
+export function invoiceFollowupEmailHtml(data: InvoiceFollowupEmailData): string {
+  const d = escapeFields(data);
   return wrap(`
     <h2 style="margin:0 0 8px;font-size:22px;color:#dc2626;">Payment Reminder</h2>
     <p style="margin:0 0 24px;color:#52525b;font-size:15px;">Hi ${d.clientName}, your invoice is now ${d.daysOverdue} day${d.daysOverdue !== 1 ? "s" : ""} overdue. Please arrange payment at your earliest convenience.</p>

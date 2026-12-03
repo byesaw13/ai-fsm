@@ -4,6 +4,7 @@ import { getPool } from "@/lib/db";
 import { logger } from "@/lib/logger";
 import { decryptJson } from "@/lib/crypto";
 import { verifySquareWebhook, type SquareSecrets } from "@/lib/integrations/square-payments";
+import { readCappedText } from "@/lib/http/body";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +32,10 @@ interface SquareRefundObject {
 }
 
 export async function POST(request: NextRequest) {
-  const body = await request.text();
+  // Square event payloads are a few KB; 256 KB leaves room without buffering anything a stranger sends.
+  const read = await readCappedText(request, 256 * 1024);
+  if (!read.ok) return NextResponse.json({ error: read.status === 413 ? "Request too large" : "Invalid body" }, { status: read.status });
+  const body = read.text;
   const signature = request.headers.get("x-square-hmacsha256-signature");
 
   if (!signature) {

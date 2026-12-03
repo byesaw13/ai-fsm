@@ -80,7 +80,7 @@ describe.skipIf(!RUN)("creation paths store person-hours", () => {
   beforeAll(async () => {
     const login = await fetch(`${BASE_URL}/api/v1/auth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-forwarded-for": "it-task-191-paths" },
+      headers: { "Content-Type": "application/json", "x-real-ip": "it-task-191-paths" },
       body: JSON.stringify({ email: "owner@test.com", password: "password" }),
     });
     cookie = login.headers.get("set-cookie") ?? "";

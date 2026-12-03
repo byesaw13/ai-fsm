@@ -5,6 +5,7 @@ import { logger } from "@/lib/logger";
 import { createIntakeRecords } from "../../../lib/intake/records";
 import { priceBookCategorySchema, scoreSiteVisitProbability } from "@ai-fsm/domain";
 import { checkRateLimit, getClientIp, BOOKING_RATE_LIMIT } from "@/lib/rate-limit";
+import { readJsonCapped } from "@/lib/http/body";
 
 export const dynamic = "force-dynamic";
 
@@ -81,15 +82,14 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
+  const read = await readJsonCapped(request);
+  if (!read.ok) {
     return NextResponse.json(
-      { error: { message: "Invalid JSON body" } },
-      { status: 400 }
+      { error: { message: read.status === 413 ? "Request too large" : "Invalid JSON body" } },
+      { status: read.status }
     );
   }
+  const body = read.value;
 
   const parseResult = bookingSchema.safeParse(body);
   if (!parseResult.success) {

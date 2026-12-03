@@ -71,7 +71,7 @@ describe.skipIf(!RUN_INTEGRATION)("Estimates API integration", () => {
     async function login(email: string, ip: string) {
       const response = await fetch(`${BASE_URL}/api/v1/auth/login`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-forwarded-for": ip },
+        headers: { "Content-Type": "application/json", "x-real-ip": ip },
         body: JSON.stringify({ email, password: "password" }),
       });
       const cookie = response.headers.get("set-cookie") ?? "";

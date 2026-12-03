@@ -25,7 +25,7 @@ describe.skipIf(!RUN)("admin portal preview", () => {
   beforeAll(async () => {
     const login = await fetch(`${BASE_URL}/api/v1/auth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-forwarded-for": `it-preview-${randomUUID()}` },
+      headers: { "Content-Type": "application/json", "x-real-ip": `it-preview-${randomUUID()}` },
       body: JSON.stringify({ email: "admin@test.com", password: "password" }),
     });
     adminCookie = (login.headers.get("set-cookie") ?? "").split(";")[0];

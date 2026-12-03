@@ -1,5 +1,6 @@
 import { secretsMatch, sha256Hex } from "./crypto";
 import { getClient, type OAuthClient } from "./store";
+import { readCappedText } from "@/lib/http/body";
 
 /**
  * Responses shared by the OAuth endpoints. Token-bearing responses are never
@@ -41,35 +42,12 @@ export function notConfigured(): Response {
 
 const MAX_FORM_BYTES = 16 * 1024;
 
-/**
- * Rate-limit key for the open OAuth endpoints. Production traffic arrives
- * through Cloudflare, whose edge overwrites CF-Connecting-IP with the real
- * client address; the first X-Forwarded-For value (lib/rate-limit getClientIp)
- * is client-controlled there, so it is not used. Without CF-Connecting-IP
- * (LAN/dev) the right-most X-Forwarded-For hop, appended by the nearest proxy,
- * is used. getClientIp itself is left unchanged for its other callers.
- */
-export function oauthRateLimitKey(req: Request): string {
-  const cf = req.headers.get("cf-connecting-ip")?.trim();
-  if (cf) return cf;
-  const hops = (req.headers.get("x-forwarded-for") ?? "").split(",").map((h) => h.trim()).filter(Boolean);
-  return hops.at(-1) ?? "unknown";
-}
-
-/** Refuse before reading when Content-Length already says the body is too big. */
-export function declaredTooLarge(req: Request, maxBytes: number): boolean {
-  const length = Number(req.headers.get("content-length") ?? "0");
-  return Number.isFinite(length) && length > maxBytes;
-}
-
 /** Parse an application/x-www-form-urlencoded body (RFC 6749 3.2), size-capped. */
 export async function readForm(req: Request): Promise<URLSearchParams | null> {
   const type = req.headers.get("content-type") ?? "";
   if (!/^application\/x-www-form-urlencoded\b/i.test(type)) return null;
-  if (declaredTooLarge(req, MAX_FORM_BYTES)) return null;
-  const text = await req.text();
-  if (text.length > MAX_FORM_BYTES) return null;
-  return new URLSearchParams(text);
+  const body = await readCappedText(req, MAX_FORM_BYTES);
+  return body.ok ? new URLSearchParams(body.text) : null;
 }
 
 /** A form parameter, or null when absent. Repeated parameters are an error (RFC 6749 3.1). */

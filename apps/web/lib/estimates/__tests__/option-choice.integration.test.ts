@@ -65,7 +65,7 @@ describe.skipIf(!RUN)("multi-option approval guard", () => {
   beforeAll(async () => {
     const login = await fetch(`${BASE_URL}/api/v1/auth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-forwarded-for": "it-option-choice" },
+      headers: { "Content-Type": "application/json", "x-real-ip": "it-option-choice" },
       body: JSON.stringify({ email: "owner@test.com", password: "password" }),
     });
     cookie = login.headers.get("set-cookie") ?? "";

@@ -71,7 +71,7 @@ describe.skipIf(!RUN)("TASK-223 critical estimate fixes", () => {
   beforeAll(async () => {
     const login = await fetch(`${BASE_URL}/api/v1/auth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-forwarded-for": "it-task-223-fixes" },
+      headers: { "Content-Type": "application/json", "x-real-ip": "it-task-223-fixes" },
       body: JSON.stringify({ email: "owner@test.com", password: "password" }),
     });
     cookie = login.headers.get("set-cookie") ?? "";

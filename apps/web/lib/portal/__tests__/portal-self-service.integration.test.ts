@@ -21,7 +21,7 @@ describe.skipIf(!RUN)("portal self-service", () => {
   let portalToken = "";
   let cookie = "";
   let previewCookie = "";
-  const ip = () => ({ "x-forwarded-for": `it-self-${randomUUID()}` });
+  const ip = () => ({ "x-real-ip": `it-self-${randomUUID()}` });
 
   beforeAll(async () => {
     db = new Client({ connectionString: process.env.TEST_DATABASE_URL });

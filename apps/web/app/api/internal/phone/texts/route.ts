@@ -8,6 +8,7 @@ import { z } from "zod";
 import { logger } from "@/lib/logger";
 import { getOwnerContext } from "@/lib/db/phone";
 import { ingestOwnText, phoneAppAuthorized, type IngestResult } from "@/lib/phone-app/ingest";
+import { readJsonCapped } from "@/lib/http/body";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +30,10 @@ export async function POST(req: NextRequest) {
   if (!phoneAppAuthorized(req)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const parsed = bodySchema.safeParse(await req.json().catch(() => null));
+  // Up to 100 texts of 5,000 characters each.
+  const read = await readJsonCapped(req, 1024 * 1024);
+  if (!read.ok && read.status === 413) return NextResponse.json({ error: "Request too large" }, { status: 413 });
+  const parsed = bodySchema.safeParse(read.ok ? read.value : null);
   if (!parsed.success) {
     return NextResponse.json({ error: "Validation failed" }, { status: 400 });
   }

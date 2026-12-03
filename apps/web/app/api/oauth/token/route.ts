@@ -6,7 +6,6 @@ import {
   notConfigured,
   oauthError,
   oauthJson,
-  oauthRateLimitKey,
   preflight,
   readForm,
   single,
@@ -17,7 +16,7 @@ import {
   rotateRefreshToken,
   type IssuedTokens,
 } from "@/lib/mcp/oauth/store";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -43,7 +42,7 @@ function tokenResponse(tokens: IssuedTokens): Response {
 export async function POST(req: Request): Promise<Response> {
   const base = publicBaseUrl(req);
   if (!base) return notConfigured();
-  if (!checkRateLimit(`mcp-oauth-token:${oauthRateLimitKey(req)}`, TOKEN_RATE_LIMIT).allowed) {
+  if (!checkRateLimit(`mcp-oauth-token:${getClientIp(req)}`, TOKEN_RATE_LIMIT).allowed) {
     return oauthError("temporarily_unavailable", "Too many token requests; slow down", 429, { "Retry-After": "60" });
   }
 
