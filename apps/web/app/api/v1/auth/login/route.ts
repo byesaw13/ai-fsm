@@ -7,8 +7,9 @@ import { roleSchema } from "@ai-fsm/domain";
 import { randomUUID } from "crypto";
 import {
   checkRateLimit,
-  getClientIp,
+  clientKey,
   LOGIN_RATE_LIMIT,
+  peekRateLimit,
 } from "@/lib/rate-limit";
 import { logger } from "@/lib/logger";
 
@@ -33,11 +34,17 @@ type UserRow = {
 export async function POST(request: NextRequest) {
   const traceId = randomUUID();
 
-  // Rate-limit by IP: 5 attempts per 15 minutes. Browser e2e performs many
-  // real logins from localhost; unit tests cover exact limiter behavior.
-  if (process.env.E2E_DISABLE_LOGIN_RATE_LIMIT !== "1") {
-    const ip = getClientIp(request);
-    const rl = checkRateLimit(`login:${ip}`, LOGIN_RATE_LIMIT);
+  // Rate-limit by client: 5 failed attempts per 15 minutes. Only failures
+  // count (recordFailure below), so the owner's own logins never use it up.
+  // Browser e2e performs many real logins from localhost; unit tests cover
+  // exact limiter behavior.
+  const limited = process.env.E2E_DISABLE_LOGIN_RATE_LIMIT !== "1";
+  const limitKey = `login:${clientKey(request)}`;
+  const recordFailure = () => {
+    if (limited) checkRateLimit(limitKey, LOGIN_RATE_LIMIT);
+  };
+  if (limited) {
+    const rl = peekRateLimit(limitKey, LOGIN_RATE_LIMIT);
     if (!rl.allowed) {
       return NextResponse.json(
         {
@@ -89,6 +96,7 @@ export async function POST(request: NextRequest) {
     const user = matches[0];
 
     if (!user) {
+      recordFailure();
       return NextResponse.json(
         {
           error: {
@@ -117,6 +125,7 @@ export async function POST(request: NextRequest) {
     // Verify password
     const passwordValid = await compare(password, user.password_hash);
     if (!passwordValid) {
+      recordFailure();
       return NextResponse.json(
         {
           error: {

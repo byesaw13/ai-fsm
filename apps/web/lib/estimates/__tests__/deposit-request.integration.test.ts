@@ -60,7 +60,7 @@ describe.skipIf(!RUN)("deposit request and scheduling on approval", () => {
   beforeAll(async () => {
     const login = await fetch(`${BASE_URL}/api/v1/auth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-forwarded-for": "it-deposit-request" },
+      headers: { "Content-Type": "application/json", "x-real-ip": "it-deposit-request" },
       body: JSON.stringify({ email: "owner@test.com", password: "password" }),
     });
     cookie = login.headers.get("set-cookie") ?? "";

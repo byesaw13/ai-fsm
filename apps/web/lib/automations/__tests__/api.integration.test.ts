@@ -12,7 +12,7 @@ describe.skipIf(!RUN_INTEGRATION)("Automations API integration", () => {
   async function login(email: string): Promise<string> {
     const res = await fetch(`${BASE}/api/v1/auth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-forwarded-for": "it-automations-__tests__-api-integration-test-ts" },
+      headers: { "Content-Type": "application/json", "x-real-ip": "it-automations-__tests__-api-integration-test-ts" },
       body: JSON.stringify({ email, password: "password" }),
     });
     return (res.headers.get("set-cookie") ?? "").split(";")[0];
@@ -74,7 +74,7 @@ describe.skipIf(!RUN_INTEGRATION)("Automations API integration", () => {
       const fakeId = "00000000-0000-0000-0000-000000000001";
       const res = await fetch(BASE + "/api/v1/automations/" + fakeId + "/run", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-forwarded-for": "it-automations-__tests__-api-integration-test-ts" },
+        headers: { "Content-Type": "application/json", "x-real-ip": "it-automations-__tests__-api-integration-test-ts" },
       });
       expect(res.status).toBe(401);
     });

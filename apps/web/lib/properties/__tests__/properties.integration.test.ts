@@ -24,7 +24,7 @@ describe.skipIf(!RUN)("property contact API", () => {
   beforeAll(async () => {
     const login = await fetch(`${BASE_URL}/api/v1/auth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-forwarded-for": `it-properties-${randomUUID()}` },
+      headers: { "Content-Type": "application/json", "x-real-ip": `it-properties-${randomUUID()}` },
       body: JSON.stringify({ email: "admin@test.com", password: "password" }),
     });
     adminCookie = (login.headers.get("set-cookie") ?? "").split(";")[0];

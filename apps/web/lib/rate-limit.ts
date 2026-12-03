@@ -9,6 +9,9 @@
  * for Redis sorted-set operations (see ADR-008 for details).
  */
 
+import { isIP } from "node:net";
+import { logger } from "@/lib/logger";
+
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
 /* ------------------------------------------------------------------ */
@@ -34,6 +37,10 @@ export interface RateLimitResult {
 
 const store = new Map<string, number[]>();
 
+// Longest window any caller has used; the background prune keeps hits this old.
+// (It used to drop everything older than 15 minutes, so hourly limits reset early.)
+let longestWindowSeconds = 15 * 60;
+
 // Periodically prune keys that have had no activity to prevent unbounded growth.
 // 10-minute sweep is generous – idle keys naturally shrink on next access too.
 const PRUNE_INTERVAL_MS = 10 * 60 * 1000;
@@ -45,8 +52,7 @@ function ensurePruneTimer(): void {
   pruneTimer = setInterval(() => {
     const nowSeconds = Math.floor(Date.now() / 1000);
     for (const [key, timestamps] of store.entries()) {
-      // Prune all entries (longest window we have is 15 min = 900 s)
-      const fresh = timestamps.filter((t) => nowSeconds - t < 900);
+      const fresh = timestamps.filter((t) => nowSeconds - t < longestWindowSeconds);
       if (fresh.length === 0) {
         store.delete(key);
       } else {
@@ -75,6 +81,7 @@ export function checkRateLimit(
   config: RateLimitConfig
 ): RateLimitResult {
   ensurePruneTimer();
+  if (config.windowSeconds > longestWindowSeconds) longestWindowSeconds = config.windowSeconds;
 
   const nowSeconds = Math.floor(Date.now() / 1000);
   const windowStart = nowSeconds - config.windowSeconds;
@@ -95,15 +102,92 @@ export function checkRateLimit(
 }
 
 /**
- * Extract the best-effort client IP from request headers.
- * Trusts X-Forwarded-For (set by reverse proxies like nginx).
+ * Report the limiter state for `key` without counting this request.
+ * Pair with `checkRateLimit` to count only some outcomes (e.g. failed logins).
  */
-export function getClientIp(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0].trim();
+export function peekRateLimit(key: string, config: RateLimitConfig): RateLimitResult {
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const recent = (store.get(key) ?? []).filter((t) => t > nowSeconds - config.windowSeconds);
+  const oldest = recent[0] ?? nowSeconds;
+  return {
+    allowed: recent.length < config.limit,
+    remaining: Math.max(0, config.limit - recent.length),
+    resetAt: oldest + config.windowSeconds,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Client identity                                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The tunnel's cloudflared container on the `tunnel_edge` network (see
+ * ~/docker/CLAUDE.md). Only a request whose proxy peer is in this list may
+ * name the client through CF-Connecting-IP.
+ */
+const DEFAULT_TRUSTED_PROXY_CIDRS = "172.30.10.2/32";
+
+function ipv4ToInt(ip: string): number | null {
+  if (isIP(ip) !== 4) return null;
+  return ip.split(".").reduce((n, part) => (n << 8) + Number(part), 0) >>> 0;
+}
+
+function inCidr(ip: string, cidr: string): boolean {
+  const [base, bitsText] = cidr.trim().split("/");
+  const bits = bitsText === undefined ? 32 : Number(bitsText);
+  const ipInt = ipv4ToInt(ip);
+  const baseInt = ipv4ToInt(base ?? "");
+  if (ipInt === null || baseInt === null || !Number.isInteger(bits) || bits < 0 || bits > 32) return false;
+  const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
+  return (ipInt & mask) === (baseInt & mask);
+}
+
+function isTrustedProxy(ip: string): boolean {
+  const cidrs = (process.env.TRUSTED_PROXY_CIDRS || DEFAULT_TRUSTED_PROXY_CIDRS).split(",");
+  return cidrs.some((cidr) => cidr.trim() !== "" && inCidr(ip, cidr));
+}
+
+let lastUnknownWarnMs = 0;
+
+/**
+ * Rate-limit key for the client behind this request.
+ *
+ * nginx-proxy-manager overwrites X-Real-IP with its socket peer. Tunnel traffic
+ * reaches NPM from cloudflared, so for that one peer the real client is the
+ * CF-Connecting-IP the Cloudflare edge set. Anyone else (LAN, direct hits on
+ * NPM's published ports) is keyed on their own address, whatever headers they
+ * send. X-Forwarded-For is client-controlled and never read.
+ */
+export function clientKey(request: Request): string {
+  const peer = request.headers.get("x-real-ip")?.trim();
+  if (!peer) {
+    const now = Date.now();
+    if (now - lastUnknownWarnMs > 60_000) {
+      lastUnknownWarnMs = now;
+      logger.warn("Rate limit: request without X-Real-IP; using the shared \"unknown\" key", {
+        path: safePath(request.url),
+      });
+    }
+    return "unknown";
   }
-  return request.headers.get("x-real-ip") ?? "unknown";
+  if (isTrustedProxy(peer)) {
+    const cf = request.headers.get("cf-connecting-ip")?.trim();
+    if (cf && isIP(cf)) return cf;
+  }
+  return peer;
+}
+
+function safePath(url: string): string {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return "";
+  }
+}
+
+/** Client IP for rate limiting; same rule as `clientKey`. */
+export function getClientIp(request: Request): string {
+  return clientKey(request);
 }
 
 /* ------------------------------------------------------------------ */
@@ -126,6 +210,12 @@ export const SENSITIVE_RATE_LIMIT: RateLimitConfig = {
 export const GENERAL_RATE_LIMIT: RateLimitConfig = {
   limit: 120,
   windowSeconds: 60,
+};
+
+/** Portal sign-in links: 5 per hour per recipient email or phone */
+export const RECIPIENT_SEND_LIMIT: RateLimitConfig = {
+  limit: 5,
+  windowSeconds: 60 * 60,
 };
 
 /** Public booking form: 10 submissions per hour per IP */

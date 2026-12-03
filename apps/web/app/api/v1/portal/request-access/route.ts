@@ -5,7 +5,7 @@ import { query } from "@/lib/db";
 import { sendEmail, appUrl } from "@/lib/email/mailer";
 import { normalizePhone } from "@/lib/phone";
 import { isSmsGatewayConfigured, sendSmsViaGateway } from "@/lib/sms/gateway";
-import { checkRateLimit, getClientIp, LOGIN_RATE_LIMIT } from "@/lib/rate-limit";
+import { checkRateLimit, getClientIp, LOGIN_RATE_LIMIT, RECIPIENT_SEND_LIMIT } from "@/lib/rate-limit";
 import { logger } from "@/lib/logger";
 import { CLIENT_CAN_RECEIVE_REQUESTED_SMS_SQL } from "@/lib/sms/outbound";
 
@@ -18,6 +18,18 @@ type ClientMatch = { id: string; name: string; can_text: boolean };
 
 // A client who texted STOP or opted out in the portal never gets a sign-in text.
 const CAN_TEXT_SQL = CLIENT_CAN_RECEIVE_REQUESTED_SMS_SQL;
+
+/**
+ * At most RECIPIENT_SEND_LIMIT sign-in links per recipient, whichever client
+ * asks (each text costs money; many addresses could otherwise spam one
+ * customer). Over the cap nothing is sent and the response is unchanged, so
+ * it reveals nothing about the account.
+ */
+function recipientAllowed(recipientKey: string, traceId: string): boolean {
+  const allowed = checkRateLimit(`portal-access-to:${recipientKey}`, RECIPIENT_SEND_LIMIT).allowed;
+  if (!allowed) logger.warn("portal sign-in link not sent: recipient hourly cap reached", { traceId, channel: recipientKey.split(":")[0] });
+  return allowed;
+}
 
 export async function POST(request: NextRequest) {
   const traceId = randomUUID();
@@ -60,7 +72,7 @@ export async function POST(request: NextRequest) {
        ORDER BY c.created_at LIMIT 1`,
       [email, accountId]
     );
-    if (client) {
+    if (client && recipientAllowed(`email:${email.trim().toLowerCase()}`, traceId)) {
       const verifyUrl = await createLoginLink(client.id);
       await sendEmail({
         to: email,
@@ -89,7 +101,7 @@ export async function POST(request: NextRequest) {
          ORDER BY c.created_at LIMIT 1`,
         [last10, accountId]
       );
-      if (client?.can_text) {
+      if (client?.can_text && recipientAllowed(`phone:${last10}`, traceId)) {
         const verifyUrl = await createLoginLink(client.id);
         // ponytail: not logged to communications_log — the body is a live login token.
         const sent = await sendSmsViaGateway({

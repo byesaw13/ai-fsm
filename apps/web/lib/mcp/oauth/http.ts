@@ -1,5 +1,6 @@
 import { secretsMatch, sha256Hex } from "./crypto";
 import { getClient, type OAuthClient } from "./store";
+import { clientKey } from "@/lib/rate-limit";
 
 /**
  * Responses shared by the OAuth endpoints. Token-bearing responses are never
@@ -41,19 +42,9 @@ export function notConfigured(): Response {
 
 const MAX_FORM_BYTES = 16 * 1024;
 
-/**
- * Rate-limit key for the open OAuth endpoints. Production traffic arrives
- * through Cloudflare, whose edge overwrites CF-Connecting-IP with the real
- * client address; the first X-Forwarded-For value (lib/rate-limit getClientIp)
- * is client-controlled there, so it is not used. Without CF-Connecting-IP
- * (LAN/dev) the right-most X-Forwarded-For hop, appended by the nearest proxy,
- * is used. getClientIp itself is left unchanged for its other callers.
- */
+/** Rate-limit key for the open OAuth endpoints: the shared trusted-peer rule (lib/rate-limit clientKey). */
 export function oauthRateLimitKey(req: Request): string {
-  const cf = req.headers.get("cf-connecting-ip")?.trim();
-  if (cf) return cf;
-  const hops = (req.headers.get("x-forwarded-for") ?? "").split(",").map((h) => h.trim()).filter(Boolean);
-  return hops.at(-1) ?? "unknown";
+  return clientKey(req);
 }
 
 /** Refuse before reading when Content-Length already says the body is too big. */

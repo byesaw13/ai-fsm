@@ -58,7 +58,7 @@ describe.skipIf(!RUN)("price observation ledger", () => {
     accountId = (await q<{ account_id: string }>(`SELECT account_id FROM users WHERE email = 'owner@test.com'`))[0].account_id;
     const login = await fetch(`${BASE_URL}/api/v1/auth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-forwarded-for": "it-task-210" },
+      headers: { "Content-Type": "application/json", "x-real-ip": "it-task-210" },
       body: JSON.stringify({ email: "owner@test.com", password: "password" }),
     });
     cookie = login.headers.get("set-cookie") ?? "";

@@ -24,7 +24,7 @@ describe.skipIf(!RUN_HTTP_INTEGRATION)("Auth API (HTTP integration)", () => {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-forwarded-for": ip,
+        "x-real-ip": ip,
       },
       body: JSON.stringify({ email: "admin@test.com", password: "password" }),
     });
@@ -45,7 +45,7 @@ describe.skipIf(!RUN_HTTP_INTEGRATION)("Auth API (HTTP integration)", () => {
     it("rejects unknown email with 401 INVALID_CREDENTIALS", async () => {
       const response = await fetch(`${BASE_URL}/api/v1/auth/login`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-forwarded-for": `unknown-${Date.now()}` },
+        headers: { "Content-Type": "application/json", "x-real-ip": `unknown-${Date.now()}` },
         body: JSON.stringify({ email: `missing-${Date.now()}@test.com`, password: "password" }),
       });
 
@@ -56,7 +56,7 @@ describe.skipIf(!RUN_HTTP_INTEGRATION)("Auth API (HTTP integration)", () => {
     it("rejects wrong password with 401 INVALID_CREDENTIALS", async () => {
       const response = await fetch(`${BASE_URL}/api/v1/auth/login`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-forwarded-for": `wrong-${Date.now()}` },
+        headers: { "Content-Type": "application/json", "x-real-ip": `wrong-${Date.now()}` },
         body: JSON.stringify({ email: "admin@test.com", password: "password-nope" }),
       });
 
@@ -67,7 +67,7 @@ describe.skipIf(!RUN_HTTP_INTEGRATION)("Auth API (HTTP integration)", () => {
     it("rejects invalid body with 400 VALIDATION_ERROR", async () => {
       const response = await fetch(`${BASE_URL}/api/v1/auth/login`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-forwarded-for": `invalid-${Date.now()}` },
+        headers: { "Content-Type": "application/json", "x-real-ip": `invalid-${Date.now()}` },
         body: JSON.stringify({ email: "not-an-email", password: "x" }),
       });
 
@@ -82,7 +82,7 @@ describe.skipIf(!RUN_HTTP_INTEGRATION)("Auth API (HTTP integration)", () => {
       for (let i = 0; i < 6; i += 1) {
         const response = await fetch(`${BASE_URL}/api/v1/auth/login`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", "x-forwarded-for": ip },
+          headers: { "Content-Type": "application/json", "x-real-ip": ip },
           body: JSON.stringify({ email: `missing-rate-${Date.now()}-${i}@test.com`, password: "password" }),
         });
         statuses.push(response.status);

@@ -22,7 +22,7 @@ describe.skipIf(!RUN)("estimate review is stored and never runs on page open", (
   async function login(email: string, ip: string) {
     const res = await fetch(`${BASE_URL}/api/v1/auth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-forwarded-for": ip },
+      headers: { "Content-Type": "application/json", "x-real-ip": ip },
       body: JSON.stringify({ email, password: "password" }),
     });
     const c = res.headers.get("set-cookie") ?? "";

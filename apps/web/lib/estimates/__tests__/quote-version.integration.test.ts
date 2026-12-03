@@ -59,7 +59,7 @@ describe.skipIf(!RUN)("stale quote save guard", () => {
   beforeAll(async () => {
     const login = await fetch(`${BASE_URL}/api/v1/auth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-forwarded-for": "it-quote-version" },
+      headers: { "Content-Type": "application/json", "x-real-ip": "it-quote-version" },
       body: JSON.stringify({ email: "owner@test.com", password: "password" }),
     });
     cookie = login.headers.get("set-cookie") ?? "";
