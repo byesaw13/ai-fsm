@@ -1,6 +1,5 @@
 import { secretsMatch, sha256Hex } from "./crypto";
 import { getClient, type OAuthClient } from "./store";
-import { clientKey } from "@/lib/rate-limit";
 import { readCappedText } from "@/lib/http/body";
 
 /**
@@ -42,11 +41,6 @@ export function notConfigured(): Response {
 }
 
 const MAX_FORM_BYTES = 16 * 1024;
-
-/** Rate-limit key for the open OAuth endpoints: the shared trusted-peer rule (lib/rate-limit clientKey). */
-export function oauthRateLimitKey(req: Request): string {
-  return clientKey(req);
-}
 
 /** Parse an application/x-www-form-urlencoded body (RFC 6749 3.2), size-capped. */
 export async function readForm(req: Request): Promise<URLSearchParams | null> {

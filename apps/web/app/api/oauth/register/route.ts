@@ -2,9 +2,9 @@ import { OAuthClientMetadataSchema } from "@modelcontextprotocol/sdk/shared/auth
 import { logger } from "@/lib/logger";
 import { clientNames, validateRedirectUris } from "@/lib/mcp/oauth/client-metadata";
 import { publicBaseUrl } from "@/lib/mcp/oauth/config";
-import { notConfigured, oauthError, oauthJson, oauthRateLimitKey, preflight } from "@/lib/mcp/oauth/http";
+import { notConfigured, oauthError, oauthJson, preflight } from "@/lib/mcp/oauth/http";
 import { registerClient, type AuthMethod } from "@/lib/mcp/oauth/store";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { readCappedText } from "@/lib/http/body";
 
 export const runtime = "nodejs";
@@ -41,7 +41,7 @@ function overlongList(raw: unknown): string | null {
 export async function POST(req: Request): Promise<Response> {
   const base = publicBaseUrl(req);
   if (!base) return notConfigured();
-  if (!checkRateLimit(`mcp-oauth-register:${oauthRateLimitKey(req)}`, REGISTER_RATE_LIMIT).allowed) {
+  if (!checkRateLimit(`mcp-oauth-register:${getClientIp(req)}`, REGISTER_RATE_LIMIT).allowed) {
     return oauthError("temporarily_unavailable", "Too many registrations; try again later", 429, {
       "Retry-After": "3600",
     });

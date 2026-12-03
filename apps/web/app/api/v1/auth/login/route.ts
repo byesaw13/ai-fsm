@@ -7,7 +7,7 @@ import { roleSchema } from "@ai-fsm/domain";
 import { randomUUID } from "crypto";
 import {
   checkRateLimit,
-  clientKey,
+  getClientIp,
   LOGIN_RATE_LIMIT,
   peekRateLimit,
   shouldAlertLoginBurst,
@@ -42,7 +42,7 @@ export async function POST(request: NextRequest) {
   // Browser e2e performs many real logins from localhost; unit tests cover
   // exact limiter behavior.
   const limited = process.env.E2E_DISABLE_LOGIN_RATE_LIMIT !== "1";
-  const limitKey = `login:${clientKey(request)}`;
+  const limitKey = `login:${getClientIp(request)}`;
   const recordFailure = () => {
     if (limited) checkRateLimit(limitKey, LOGIN_RATE_LIMIT);
   };

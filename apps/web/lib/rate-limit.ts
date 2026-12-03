@@ -121,30 +121,12 @@ export function peekRateLimit(key: string, config: RateLimitConfig): RateLimitRe
 /* ------------------------------------------------------------------ */
 
 /**
- * The tunnel's cloudflared container on the `tunnel_edge` network (see
- * ~/docker/CLAUDE.md). Only a request whose proxy peer is in this list may
- * name the client through CF-Connecting-IP.
+ * Proxy peers allowed to name the client through CF-Connecting-IP: the
+ * tunnel's cloudflared on the `tunnel_edge` network (see ~/docker/CLAUDE.md).
+ * Exact addresses only, never a subnet (that would include the bridge gateway).
  */
-const DEFAULT_TRUSTED_PROXY_CIDRS = "172.30.10.2/32";
-
-function ipv4ToInt(ip: string): number | null {
-  if (isIP(ip) !== 4) return null;
-  return ip.split(".").reduce((n, part) => (n << 8) + Number(part), 0) >>> 0;
-}
-
-function inCidr(ip: string, cidr: string): boolean {
-  const [base, bitsText] = cidr.trim().split("/");
-  const bits = bitsText === undefined ? 32 : Number(bitsText);
-  const ipInt = ipv4ToInt(ip);
-  const baseInt = ipv4ToInt(base ?? "");
-  if (ipInt === null || baseInt === null || !Number.isInteger(bits) || bits < 0 || bits > 32) return false;
-  const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
-  return (ipInt & mask) === (baseInt & mask);
-}
-
 function isTrustedProxy(ip: string): boolean {
-  const cidrs = (process.env.TRUSTED_PROXY_CIDRS || DEFAULT_TRUSTED_PROXY_CIDRS).split(",");
-  return cidrs.some((cidr) => cidr.trim() !== "" && inCidr(ip, cidr));
+  return (process.env.TRUSTED_PROXY_IPS || "172.30.10.2").split(",").map((s) => s.trim()).includes(ip);
 }
 
 let lastUnknownWarnMs = 0;
@@ -158,14 +140,14 @@ let lastUnknownWarnMs = 0;
  * NPM's published ports) is keyed on their own address, whatever headers they
  * send. X-Forwarded-For is client-controlled and never read.
  */
-export function clientKey(request: Request): string {
+export function getClientIp(request: Request): string {
   const peer = request.headers.get("x-real-ip")?.trim();
   if (!peer) {
     const now = Date.now();
     if (now - lastUnknownWarnMs > 60_000) {
       lastUnknownWarnMs = now;
       logger.warn("Rate limit: request without X-Real-IP; using the shared \"unknown\" key", {
-        path: safePath(request.url),
+        path: new URL(request.url).pathname,
       });
     }
     return "unknown";
@@ -175,19 +157,6 @@ export function clientKey(request: Request): string {
     if (cf && isIP(cf)) return cf;
   }
   return peer;
-}
-
-function safePath(url: string): string {
-  try {
-    return new URL(url).pathname;
-  } catch {
-    return "";
-  }
-}
-
-/** Client IP for rate limiting; same rule as `clientKey`. */
-export function getClientIp(request: Request): string {
-  return clientKey(request);
 }
 
 /* ------------------------------------------------------------------ */
