@@ -1,3 +1,4 @@
+import { escapeFields } from "./escape.js";
 import { wrap } from "./layout.js";
 import type {
   ClientReactivationEmailData,
@@ -5,7 +6,8 @@ import type {
   SeasonalReminderEmailData,
 } from "./types.js";
 
-export function clientReactivationHtml(d: ClientReactivationEmailData): string {
+export function clientReactivationHtml(data: ClientReactivationEmailData): string {
+  const d = escapeFields(data);
   return wrap(`
     <h2 style="margin:0 0 8px;font-size:22px;color:#0f172a;">We Miss You!</h2>
     <p style="margin:0 0 24px;color:#52525b;font-size:15px;">Hi ${d.clientName}, it's been about ${d.monthsSinceLastService} month${d.monthsSinceLastService !== 1 ? "s" : ""} since we last worked together, and we wanted to check in.</p>
@@ -14,7 +16,8 @@ export function clientReactivationHtml(d: ClientReactivationEmailData): string {
   `);
 }
 
-export function seasonalReminderHtml(d: SeasonalReminderEmailData): string {
+export function seasonalReminderHtml(data: SeasonalReminderEmailData): string {
+  const d = escapeFields(data);
   const isSpring = d.season === "spring";
   const heading = isSpring ? "Spring Is Here — Time for a Home Checkup" : "Fall Is Here — Get Your Home Ready";
   const body = isSpring
@@ -27,7 +30,8 @@ export function seasonalReminderHtml(d: SeasonalReminderEmailData): string {
   `);
 }
 
-export function recurringInspectionHtml(d: RecurringInspectionEmailData): string {
+export function recurringInspectionHtml(data: RecurringInspectionEmailData): string {
+  const d = escapeFields(data);
   return wrap(`
     <h2 style="margin:0 0 8px;font-size:22px;color:#0f172a;">Time for Your Annual Inspection</h2>
     <p style="margin:0 0 24px;color:#52525b;font-size:15px;">Hi ${d.clientName}, your ${d.planName} includes an annual inspection and it's time to schedule yours.</p>

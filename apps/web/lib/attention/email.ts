@@ -6,6 +6,7 @@ import {
   type AttentionEmailType,
   type AttentionEventType,
 } from "./types";
+import { escapeHtml } from "@ai-fsm/email-templates";
 
 function isEmailType(t: string): t is AttentionEmailType {
   return (ATTENTION_EMAIL_TYPES as readonly string[]).includes(t);
@@ -107,12 +108,4 @@ export async function enqueueAttentionOwnerEmail(
     });
     return "error";
   }
-}
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }

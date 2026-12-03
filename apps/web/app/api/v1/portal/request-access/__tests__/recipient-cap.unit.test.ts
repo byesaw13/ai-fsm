@@ -67,3 +67,15 @@ describe("POST /api/v1/portal/request-access recipient cap", () => {
     expect(mockSendEmail).toHaveBeenCalledTimes(6);
   });
 });
+
+describe("POST /api/v1/portal/request-access email", () => {
+  it("shows a client name containing markup as plain text", async () => {
+    mockQuery.mockImplementation(async (sql: string) =>
+      sql.includes("portal_magic_links") ? [{ token: "tok" }] : [{ ...CLIENT, name: `<img src=x onerror=alert(1)> Smith` }],
+    );
+    await request({ email: "jane@example.com" }, "203.0.113.90");
+    const { html } = mockSendEmail.mock.calls[0][0] as { html: string };
+    expect(html).not.toContain("<img src=x");
+    expect(html).toContain("Hi &lt;img, click below");
+  });
+});

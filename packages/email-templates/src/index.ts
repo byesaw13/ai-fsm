@@ -1,6 +1,7 @@
 export * from "./types.js";
 
 export { BRAND, btn, wrap } from "./layout.js";
+export { escapeHtml, escapeFields } from "./escape.js";
 
 export {
   invoiceEmailHtml,

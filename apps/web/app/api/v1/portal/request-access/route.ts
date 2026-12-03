@@ -9,6 +9,7 @@ import { checkRateLimit, getClientIp, LOGIN_RATE_LIMIT, RECIPIENT_SEND_LIMIT } f
 import { logger } from "@/lib/logger";
 import { CLIENT_CAN_RECEIVE_REQUESTED_SMS_SQL } from "@/lib/sms/outbound";
 import { readJsonCapped } from "@/lib/http/body";
+import { escapeHtml } from "@ai-fsm/email-templates";
 
 const schema = z.union([
   z.object({ email: z.string().email() }),
@@ -137,7 +138,7 @@ function magicLinkHtml(name: string, url: string): string {
 <body style="margin:0;padding:0;background:#f9fafb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
   <div style="max-width:520px;margin:48px auto;background:#fff;border-radius:10px;border:1px solid #e5e7eb;padding:40px;">
     <h1 style="margin:0 0 6px;font-size:22px;font-weight:700;color:#111;">Your portal link</h1>
-    <p style="margin:0 0 24px;color:#6b7280;font-size:15px;">Hi ${firstName}, click below to access your account.</p>
+    <p style="margin:0 0 24px;color:#6b7280;font-size:15px;">Hi ${escapeHtml(firstName)}, click below to access your account.</p>
     <a href="${url}"
        style="display:inline-block;background:#111;color:#fff;text-decoration:none;padding:13px 28px;border-radius:7px;font-size:15px;font-weight:600;letter-spacing:.01em;">
       Open my portal

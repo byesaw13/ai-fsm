@@ -4,6 +4,7 @@ import { appUrl } from "./mailer.js";
 import type { AutomationRow, RunResult } from "./automations/types.js";
 import { enqueueNotification } from "./notification/enqueue.js";
 import { PRIORITY } from "./notification/priority.js";
+import { escapeHtml } from "@ai-fsm/email-templates";
 
 /**
  * Lead Follow-Up Automation
@@ -71,11 +72,11 @@ export async function findStaleLeads(
   return rows;
 }
 
-function leadFollowupHtml(lead: StaleLead): string {
+export function leadFollowupHtml(lead: StaleLead): string {
   const hours = Math.round(lead.hours_pending);
   const reviewUrl = `${appUrl()}/app/requests`;
   return `
-    <p>A new request from <strong>${lead.name}</strong> has been pending for ${hours}h with no action yet.</p>
+    <p>A new request from <strong>${escapeHtml(lead.name)}</strong> has been pending for ${hours}h with no action yet.</p>
     <p>Reach out to keep the lead warm, or update the request status.</p>
     <p><a href="${reviewUrl}">Review requests →</a></p>
   `;

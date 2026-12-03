@@ -1,8 +1,10 @@
+import { escapeFields } from "./escape.js";
 import { formatCents } from "@ai-fsm/money";
 import { BRAND, btn, wrap } from "./layout.js";
 import type { EstimateEmailData, EstimateFollowupEmailData } from "./types.js";
 
-export function estimateEmailHtml(d: EstimateEmailData): string {
+export function estimateEmailHtml(data: EstimateEmailData): string {
+  const d = escapeFields(data);
   const expiresRow = d.expiresStr
     ? `<tr><td style="padding:4px 0;color:#71717a;font-size:13px;">Expires:</td><td style="padding:4px 0;font-size:13px;">${d.expiresStr}</td></tr>`
     : "";
@@ -31,7 +33,8 @@ export function estimateEmailText(d: EstimateEmailData): string {
   return `Estimate ${d.estimateRef}\n\nHi ${d.clientName},\n\nTotal: ${formatCents(d.totalCents)}${d.depositCents > 0 ? `\nDeposit due: ${formatCents(d.depositCents)}\nBalance: ${formatCents(d.balanceCents)}` : ""}${d.expiresStr ? `\nExpires: ${d.expiresStr}` : ""}\n${d.notes ? `\nNotes: ${d.notes}\n` : ""}\nApprove: ${d.approveUrl}\nDecline: ${d.declineUrl}\n\n${BRAND}`;
 }
 
-export function estimateFollowupHtml(d: EstimateFollowupEmailData): string {
+export function estimateFollowupHtml(data: EstimateFollowupEmailData): string {
+  const d = escapeFields(data);
   return wrap(`
     <h2 style="margin:0 0 8px;font-size:22px;color:#0f172a;">Just Checking In</h2>
     <p style="margin:0 0 24px;color:#52525b;font-size:15px;">Hi ${d.clientName}, we sent over your estimate ${d.daysSinceSent} day${d.daysSinceSent !== 1 ? "s" : ""} ago and wanted to make sure it reached you.</p>

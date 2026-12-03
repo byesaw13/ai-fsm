@@ -1,7 +1,9 @@
+import { escapeFields } from "./escape.js";
 import { BRAND, wrap } from "./layout.js";
 import type { ReviewRequestEmailData } from "./types.js";
 
-export function reviewRequestEmailHtml(d: ReviewRequestEmailData): string {
+export function reviewRequestEmailHtml(data: ReviewRequestEmailData): string {
+  const d = escapeFields(data);
   return wrap(`
     <h2 style="margin:0 0 8px;font-size:22px;color:#0f172a;">How Did We Do?</h2>
     <p style="margin:0 0 24px;color:#52525b;font-size:15px;">Hi ${d.clientName}, thank you for choosing ${BRAND}${d.techName ? ` and working with ${d.techName}` : ""}. We hope everything went smoothly with your ${d.jobTitle} service.</p>

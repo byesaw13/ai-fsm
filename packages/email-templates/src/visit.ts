@@ -1,7 +1,9 @@
+import { escapeFields } from "./escape.js";
 import { BRAND, wrap } from "./layout.js";
 import type { BookingConfirmedEmailData, OnMyWayEmailData, VisitReminderEmailData } from "./types.js";
 
-export function visitReminderEmailHtml(d: VisitReminderEmailData): string {
+export function visitReminderEmailHtml(data: VisitReminderEmailData): string {
+  const d = escapeFields(data);
   const when = new Date(d.scheduledStart).toLocaleString("en-US", {
     weekday: "long", month: "long", day: "numeric", year: "numeric",
     hour: "numeric", minute: "2-digit",
@@ -19,7 +21,8 @@ export function visitReminderEmailHtml(d: VisitReminderEmailData): string {
   `);
 }
 
-export function onMyWayEmailHtml(d: OnMyWayEmailData): string {
+export function onMyWayEmailHtml(data: OnMyWayEmailData): string {
+  const d = escapeFields(data);
   return wrap(`
     <h2 style="margin:0 0 8px;font-size:22px;color:#0f172a;">On My Way!</h2>
     <p style="margin:0 0 24px;color:#52525b;font-size:15px;">Hi ${d.clientName}, your technician is on their way to your service visit.</p>
@@ -33,7 +36,8 @@ export function onMyWayEmailHtml(d: OnMyWayEmailData): string {
   `);
 }
 
-export function bookingConfirmedEmailHtml(d: BookingConfirmedEmailData): string {
+export function bookingConfirmedEmailHtml(data: BookingConfirmedEmailData): string {
+  const d = escapeFields(data);
   const start = new Date(d.scheduledStart).toLocaleString("en-US", {
     weekday: "long", month: "long", day: "numeric", year: "numeric",
     hour: "numeric", minute: "2-digit",
