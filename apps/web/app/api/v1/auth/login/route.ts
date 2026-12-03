@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { compare } from "bcryptjs";
 import { z } from "zod";
-import { query } from "@/lib/db";
+import { getPool, query } from "@/lib/db";
 import { createSession, setSessionCookie } from "@/lib/auth/session";
 import { roleSchema } from "@ai-fsm/domain";
 import { randomUUID } from "crypto";
@@ -10,7 +10,9 @@ import {
   clientKey,
   LOGIN_RATE_LIMIT,
   peekRateLimit,
+  shouldAlertLoginBurst,
 } from "@/lib/rate-limit";
+import { emitAttentionEvent } from "@/lib/attention/emit";
 import { logger } from "@/lib/logger";
 import { readJsonCapped } from "@/lib/http/body";
 
@@ -140,6 +142,7 @@ export async function POST(request: NextRequest) {
     const passwordValid = await compare(password, user.password_hash);
     if (!passwordValid) {
       recordFailure();
+      if (shouldAlertLoginBurst(user.id)) await alertLoginBurst(user, traceId);
       return NextResponse.json(
         {
           error: {
@@ -197,5 +200,36 @@ export async function POST(request: NextRequest) {
       },
       { status: 500 }
     );
+  }
+}
+
+/**
+ * One owner alert (push + email + inbox) when an account sees a burst of
+ * failed sign-ins from many addresses. Its own short transaction; never
+ * throws, so the 401 answer is unaffected.
+ */
+async function alertLoginBurst(user: UserRow, traceId: string): Promise<void> {
+  const hour = new Date().toISOString().slice(0, 13);
+  const db = await getPool().connect();
+  try {
+    // emitAttentionEvent uses a SAVEPOINT, which needs a transaction.
+    await db.query("BEGIN");
+    await emitAttentionEvent(db, {
+      accountId: user.account_id,
+      type: "auth.login_burst",
+      entityType: "user",
+      entityId: user.id,
+      title: "Many failed sign-ins on your account",
+      summary: "More than 20 wrong passwords in the last hour. If this wasn't you, change your password.",
+      href: "/app/settings",
+      dedupeKey: `login-burst:${user.id}:${hour}`,
+    });
+    await db.query("COMMIT");
+    logger.warn("Login burst alert raised", { traceId, userId: user.id });
+  } catch (err) {
+    await db.query("ROLLBACK").catch(() => undefined);
+    logger.error("Login burst alert failed (login unaffected)", err, { traceId, userId: user.id });
+  } finally {
+    db.release();
   }
 }

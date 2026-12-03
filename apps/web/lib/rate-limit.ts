@@ -212,6 +212,24 @@ export const GENERAL_RATE_LIMIT: RateLimitConfig = {
   windowSeconds: 60,
 };
 
+/** Owner alert: more than 20 failed logins on one account in an hour. */
+export const LOGIN_BURST_ALERT_LIMIT: RateLimitConfig = {
+  limit: 20,
+  windowSeconds: 60 * 60,
+};
+
+/**
+ * Count a failed login against the account it targeted. Returns true exactly
+ * when an owner alert should go out now: past LOGIN_BURST_ALERT_LIMIT, at most
+ * once an hour. Synchronous on purpose: the "alerted" mark is recorded before
+ * the caller awaits the send, so two failures crossing the line together send
+ * one alert. Never blocks a login.
+ */
+export function shouldAlertLoginBurst(accountKey: string): boolean {
+  if (checkRateLimit(`login-burst:${accountKey}`, LOGIN_BURST_ALERT_LIMIT).allowed) return false;
+  return checkRateLimit(`login-burst-alerted:${accountKey}`, { limit: 1, windowSeconds: 60 * 60 }).allowed;
+}
+
 /** Portal sign-in links: 5 per hour per recipient email or phone */
 export const RECIPIENT_SEND_LIMIT: RateLimitConfig = {
   limit: 5,
