@@ -9,7 +9,7 @@ import {
   checkRateLimit,
   getClientIp,
   LOGIN_RATE_LIMIT,
-  peekRateLimit,
+  releaseRateLimit,
   shouldAlertLoginBurst,
 } from "@/lib/rate-limit";
 import { emitAttentionEvent } from "@/lib/attention/emit";
@@ -36,40 +36,48 @@ type UserRow = {
 
 export async function POST(request: NextRequest) {
   const traceId = randomUUID();
-
-  // Rate-limit by client: 5 failed attempts per 15 minutes. Only failures
-  // count (recordFailure below), so the owner's own logins never use it up.
   // Browser e2e performs many real logins from localhost; unit tests cover
   // exact limiter behavior.
-  const limited = process.env.E2E_DISABLE_LOGIN_RATE_LIMIT !== "1";
-  const limitKey = `login:${getClientIp(request)}`;
-  const recordFailure = () => {
-    if (limited) checkRateLimit(limitKey, LOGIN_RATE_LIMIT);
-  };
-  if (limited) {
-    const rl = peekRateLimit(limitKey, LOGIN_RATE_LIMIT);
-    if (!rl.allowed) {
-      return NextResponse.json(
-        {
-          error: {
-            code: "RATE_LIMITED",
-            message: "Too many login attempts. Please try again later.",
-            traceId,
-          },
-        },
-        {
-          status: 429,
-          headers: {
-            "Retry-After": String(rl.resetAt - Math.floor(Date.now() / 1000)),
-            "X-RateLimit-Limit": String(LOGIN_RATE_LIMIT.limit),
-            "X-RateLimit-Remaining": "0",
-            "X-RateLimit-Reset": String(rl.resetAt),
-          },
-        }
-      );
-    }
-  }
+  if (process.env.E2E_DISABLE_LOGIN_RATE_LIMIT === "1") return handleLogin(request, traceId, () => undefined);
 
+  // 5 failed attempts per client per 15 minutes. Every attempt reserves a slot
+  // before any await, so parallel guesses can't all slip past the check; the
+  // slot is given back unless the attempt turns out to be a failed login, so
+  // the owner's own logins never use the limit up.
+  const limitKey = `login:${getClientIp(request)}`;
+  const rl = checkRateLimit(limitKey, LOGIN_RATE_LIMIT);
+  if (!rl.allowed) {
+    releaseRateLimit(limitKey);
+    return NextResponse.json(
+      {
+        error: {
+          code: "RATE_LIMITED",
+          message: "Too many login attempts. Please try again later.",
+          traceId,
+        },
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(rl.resetAt - Math.floor(Date.now() / 1000)),
+          "X-RateLimit-Limit": String(LOGIN_RATE_LIMIT.limit),
+          "X-RateLimit-Remaining": "0",
+          "X-RateLimit-Reset": String(rl.resetAt),
+        },
+      }
+    );
+  }
+  let failed = false;
+  try {
+    return await handleLogin(request, traceId, () => {
+      failed = true;
+    });
+  } finally {
+    if (!failed) releaseRateLimit(limitKey);
+  }
+}
+
+async function handleLogin(request: NextRequest, traceId: string, recordFailure: () => void): Promise<NextResponse> {
   const read = await readJsonCapped(request);
   if (!read.ok) {
     return NextResponse.json(

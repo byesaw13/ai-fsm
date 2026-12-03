@@ -84,4 +84,12 @@ describe("POST /api/v1/auth/login rate limit", () => {
     for (let i = 0; i < 5; i++) expect((await attempt(peer)).status).toBe(401);
     expect((await attempt(peer)).status).toBe(429);
   });
+
+  it("blocks parallel guesses past the limit while the password checks are in flight", async () => {
+    mockCompare.mockImplementation(() => new Promise((r) => setTimeout(() => r(false), 20)));
+    const peer = { "x-real-ip": "192.168.40.53" };
+    const statuses = (await Promise.all(Array.from({ length: 10 }, () => attempt(peer)))).map((r) => r.status);
+    expect(statuses.filter((s) => s === 401)).toHaveLength(5);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(5);
+  });
 });

@@ -102,18 +102,12 @@ export function checkRateLimit(
 }
 
 /**
- * Report the limiter state for `key` without counting this request.
- * Pair with `checkRateLimit` to count only some outcomes (e.g. failed logins).
+ * Give back the most recent hit on `key`: reserve with `checkRateLimit` before
+ * any await, then release when the outcome should not count (e.g. a login that
+ * did not fail).
  */
-export function peekRateLimit(key: string, config: RateLimitConfig): RateLimitResult {
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  const recent = (store.get(key) ?? []).filter((t) => t > nowSeconds - config.windowSeconds);
-  const oldest = recent[0] ?? nowSeconds;
-  return {
-    allowed: recent.length < config.limit,
-    remaining: Math.max(0, config.limit - recent.length),
-    resetAt: oldest + config.windowSeconds,
-  };
+export function releaseRateLimit(key: string): void {
+  store.get(key)?.pop();
 }
 
 /* ------------------------------------------------------------------ */

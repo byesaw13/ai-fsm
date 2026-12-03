@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   checkRateLimit,
   getClientIp,
-  peekRateLimit,
+  releaseRateLimit,
   LOGIN_RATE_LIMIT,
   SENSITIVE_RATE_LIMIT,
   GENERAL_RATE_LIMIT,
@@ -152,21 +152,21 @@ describe("getClientIp", () => {
 });
 
 // ---------------------------------------------------------------------------
-// peekRateLimit — failures-only accounting
-// ---------------------------------------------------------------------------
-
-describe("peekRateLimit", () => {
-  const config: RateLimitConfig = { limit: 2, windowSeconds: 60 };
-
-  it("reports without counting", () => {
-    for (let i = 0; i < 10; i++) expect(peekRateLimit("p:ip", config).allowed).toBe(true);
+// releaseRateLimit — reserve, then give back outcomes that don't count
+describe("releaseRateLimit", () => {
+  it("gives back one reserved hit", () => {
+    const config = { limit: 2, windowSeconds: 60 };
+    for (let i = 0; i < 10; i++) {
+      expect(checkRateLimit("r:ip", config).allowed).toBe(true);
+      releaseRateLimit("r:ip");
+    }
+    checkRateLimit("r:ip", config);
+    checkRateLimit("r:ip", config);
+    expect(checkRateLimit("r:ip", config).allowed).toBe(false);
   });
 
-  it("denies once the recorded hits reach the limit", () => {
-    checkRateLimit("p:ip", config);
-    expect(peekRateLimit("p:ip", config).allowed).toBe(true);
-    checkRateLimit("p:ip", config);
-    expect(peekRateLimit("p:ip", config).allowed).toBe(false);
+  it("ignores an unknown key", () => {
+    expect(() => releaseRateLimit("never-seen")).not.toThrow();
   });
 });
 
