@@ -17,6 +17,7 @@ import getClientCommunications from "./get-client-communications";
 import priceEstimate from "./price-estimate";
 import eventsSince from "./events-since";
 import searchJobOutcomes from "./search-job-outcomes";
+import draftEstimate from "./draft-estimate";
 import createDraftEstimate from "./write/create-draft-estimate";
 import updateEstimateLines from "./write/update-estimate-lines";
 import setOwnerAdjustment from "./write/set-owner-adjustment";
@@ -46,6 +47,7 @@ export const readTools: ToolModule[] = [
   priceEstimate,
   eventsSince,
   searchJobOutcomes,
+  draftEstimate,
 ];
 
 /** Write tools: call /api/v1 routes only (never SQL), destructiveHint: true. */

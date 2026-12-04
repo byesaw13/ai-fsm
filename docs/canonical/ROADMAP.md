@@ -116,7 +116,7 @@ Location capture, visit candidates, day map, hybrid tracking are **shipped infra
 
 ### Phase 5 — DovetailsOS connection (active)
 
-Owner direction 2026-11-29. DovetailsOS is the decision brain; Dovetails FSM is the record and the screens and stays permanent (`docs/canonical/PRODUCT_VISION.md`). Phase 5 builds the one safe front desk between them. Design: `docs/specs/2026-11-29-connect-ai-fsm-design.md` in the DovetailsOS repo. Tasks: TASK-261, TASK-263 (owner nudges), TASK-264 (Gmail sync and email in the events feed).
+Owner direction 2026-11-29. DovetailsOS is the decision brain; Dovetails FSM is the record and the screens and stays permanent (`docs/canonical/PRODUCT_VISION.md`). Phase 5 builds the one safe front desk between them. Design: `docs/specs/2026-11-29-connect-ai-fsm-design.md` in the DovetailsOS repo. Tasks: TASK-261, TASK-263 (owner nudges), TASK-264 (Gmail sync and email in the events feed), TASK-265 (`draft_estimate`: one estimator, owner decision 2026-12-04).
 
 - **Scope-freeze exception (owner 2026-11-29, approved with the design and plan).** Phase 5 adds routes (`/api/mcp`, `/.well-known/*`, `/api/oauth/*`, a consent page, Settings, Connected apps) and three tables (`mcp_oauth_clients`, `mcp_oauth_codes`, `mcp_oauth_tokens`) while Phases 1 to 3 are active.
 - `/api/mcp` (streamable HTTP) through the existing Cloudflare Tunnel, signed in by OAuth (Claude and ChatGPT connectors) or a service token (DovetailsOS), always acting as the owner. See `docs/canonical/ARCHITECTURE.md`.
