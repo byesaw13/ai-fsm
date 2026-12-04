@@ -277,7 +277,10 @@ export async function runAiDraft(
       }
 
       // Compute materials
-      const categoryMaterials = materialRows.filter((m) => m.category === svc.service_category);
+      // Materials are listed per category; a service the price book marks as
+      // needing none (removal, a fixture swap) gets none.
+      const needsMaterials = priceBook.find((p) => p.code === svc.service_code)?.requires_materials !== false;
+      const categoryMaterials = needsMaterials ? materialRows.filter((m) => m.category === svc.service_category) : [];
       if (categoryMaterials.length) {
         const computed = computeMaterials(categoryMaterials, svc.scope_values as ScopeComponentValues, complexityValues);
         const trade = svc.trade_detected ?? svc.service_category ?? "";

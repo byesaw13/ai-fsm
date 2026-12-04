@@ -69,6 +69,22 @@ describe("draft_estimate", () => {
     expect(calls.find((c) => /FROM jobs j WHERE/.test(c.text))?.params).toEqual([JOB, TEST_SESSION.accountId]);
   });
 
+  it("charges no materials for a service the price book marks as needing none", async () => {
+    draftEstimate.mockResolvedValue(draft([service({})]));
+    const { exec } = makeExec([
+      { match: /FROM price_book/, rows: [{ id: "pb-1005", code: "1005", name: "Door slab replacement", requires_materials: false }] },
+      ...CATALOG.slice(1),
+    ]);
+
+    const result = (await run(exec, TEST_SESSION, { description: "Replace two slab doors" })) as {
+      services: Array<{ materials: { cents: number } }>;
+      total: { cents: number };
+    };
+
+    expect(result.services[0].materials.cents).toBe(0);
+    expect(result.total.cents).toBe(25000);
+  });
+
   it("says plainly when the estimator returns nothing", async () => {
     draftEstimate.mockResolvedValue(null);
     const { exec } = makeExec(CATALOG);
