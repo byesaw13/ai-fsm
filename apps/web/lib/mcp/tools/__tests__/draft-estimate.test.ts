@@ -85,6 +85,21 @@ describe("draft_estimate", () => {
     expect(result.total.cents).toBe(25000);
   });
 
+  it("adds named products with a price to the total, as the estimate screen does", async () => {
+    const faucet = { name: "Moen faucet", sku: null, coverage_per_unit: null, unit_label: "each", unit_cost_cents: 18900, quantity_needed: 1, waste_factor: 1, units_to_order: 2, store_section: "Plumbing", service_code: "1005", notes: null };
+    const unpriced = { ...faucet, name: "Supply lines", unit_cost_cents: null };
+    draftEstimate.mockResolvedValue({ ...draft([service({})]), specified_materials: [faucet, unpriced] });
+    const { exec } = makeExec(CATALOG);
+
+    const result = (await run(exec, TEST_SESSION, { description: "Two Moen faucets" })) as {
+      named_products: Array<{ name: string; units: number; cost: { cents: number } }>;
+      total: { cents: number };
+    };
+
+    expect(result.named_products).toEqual([{ name: "Moen faucet", units: 2, unit_label: "each", cost: { cents: 37800, formatted: expect.any(String) } }]);
+    expect(result.total.cents).toBe(25000 + 1500 + 37800);
+  });
+
   it("says plainly when the estimator returns nothing", async () => {
     draftEstimate.mockResolvedValue(null);
     const { exec } = makeExec(CATALOG);

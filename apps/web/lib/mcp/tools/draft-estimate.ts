@@ -29,9 +29,18 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
       reasons: s.detection_reasons,
     };
   });
+  // Products named in the description, with a price: the estimate screen adds each
+  // as its own material line (units to order × unit cost); unpriced ones are skipped.
+  const named_products = (draft.specified_materials ?? []).flatMap((m) =>
+    m.unit_cost_cents ? [{ name: m.name, units: m.units_to_order, unit_label: m.unit_label, cost: money(m.units_to_order * m.unit_cost_cents) }] : [],
+  );
   return {
-    total: money(services.reduce((sum, s) => sum + s.price.cents + s.materials.cents, 0)),
+    total: money(
+      services.reduce((sum, s) => sum + s.price.cents + s.materials.cents, 0) +
+        named_products.reduce((sum, p) => sum + p.cost.cents, 0),
+    ),
     services,
+    named_products,
     proposal_summary: draft.proposal_summary,
     confidence: draft.confidence,
     confidence_notes: draft.confidence_notes,
@@ -47,7 +56,7 @@ const tool: ToolModule = {
   name: "draft_estimate",
   title: "Draft an estimate with ai-fsm's estimator",
   description:
-    "Turn a job description into a priced draft using ai-fsm's own estimator: it picks price-book services and fills their scope, then ai-fsm's code prices each one (unit counts, scope modifiers, materials). Returns services, total, confidence and assumptions. Saves nothing; to save, pass the services' codes to create_draft_estimate. Takes up to a minute.",
+    "Turn a job description into a priced draft using ai-fsm's own estimator: it picks price-book services and fills their scope, then ai-fsm's code prices each one (unit counts, scope modifiers, materials). Returns services, products named in the description, the total, confidence and assumptions. Saves nothing; to save, pass the services' codes to create_draft_estimate. Takes up to a minute.",
   inputShape,
   annotations: READ_ONLY,
   run,
