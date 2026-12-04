@@ -24,6 +24,9 @@ const { verifyAccessToken } = vi.hoisted(() => ({
   verifyAccessToken: vi.fn(async (_token: string, _traceId: string): Promise<AuthSession | null> => null),
 }));
 vi.mock("../access-token", () => ({ verifyAccessToken }));
+// draft_estimate's model call is faked; everything around it (catalog reads, pricing) is real.
+const { draftEstimate } = vi.hoisted(() => ({ draftEstimate: vi.fn() }));
+vi.mock("../../estimates/ai-draft", () => ({ draftEstimate }));
 
 import type { AuthSession } from "../../auth/middleware";
 import { DELETE, GET, POST } from "../../../app/api/mcp/route";
@@ -44,6 +47,7 @@ const EXPECTED_TOOLS = [
   "set_owner_adjustment",
   "book_visit",
   "create_draft_estimate",
+  "draft_estimate",
   "events_since",
   "get_client_communications",
   "get_client_summary",
@@ -300,7 +304,7 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     expect((named as Exclude<typeof named, Response>).client).toBe("claude-code");
   });
 
-  it("lists the 18 read tools (readOnlyHint), 7 write tools (destructiveHint) and notify_owner", async () => {
+  it("lists the 19 read tools (readOnlyHint), 7 write tools (destructiveHint) and notify_owner", async () => {
     const client = await connect(auth);
     try {
       const { tools } = await client.listTools();
@@ -416,6 +420,27 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     expect(r.body.count).toBeGreaterThan(0);
     expect(r.body.services[0]).toMatchObject({ code: "5001", name: "Accent wall painting" });
     expect(typeof r.body.services[0].price_min.cents).toBe("number");
+  });
+
+  it("draft_estimate reads the shared catalog in the read-only session and prices the model's pick", async () => {
+    draftEstimate.mockImplementationOnce(async (_d: string, priceBook: Array<{ id: string; code: string; name: string; category: string; default_price_cents: number; unit_type: string; add_on_price_cents: number | null }>) => {
+      const pb = priceBook.find((p) => p.code === "5001")!;
+      return {
+        services: [{
+          service_code: pb.code, service_id: pb.id, service_name: pb.name, service_category: pb.category,
+          base_price_cents: pb.default_price_cents, unit_type: pb.unit_type, add_on_price_cents: pb.add_on_price_cents,
+          scope_values: {}, complexity_factor_keys: [], trade_detected: "painting", detection_reasons: [],
+        }],
+        notes: "", confidence: "medium", confidence_notes: "", schedule_notes: "", proposal_summary: "Accent wall",
+        estimated_measurements: [], specified_materials: [],
+        guardrails: { trip_count: "one_trip", difficult_access: false, old_house_risk: false, requires_drying_or_curing: false, coordination_required: false, finish_expectation: "clean" },
+      };
+    });
+    const r = await call("draft_estimate", { description: "Paint one accent wall in the living room" });
+    expect(r.isError).toBe(false);
+    expect(draftEstimate).toHaveBeenCalledTimes(1);
+    expect(r.body.services[0]).toMatchObject({ code: "5001", name: "Accent wall painting" });
+    expect(r.body.total.cents).toBeGreaterThan(0);
   });
 
   it("search_materials_price_book returns poplar with its latest observation, only for this account", async () => {

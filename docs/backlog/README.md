@@ -247,6 +247,7 @@ closed in tests; owner-flow AC still open.
 | TASK-262 | [Owner alert emails raised outside a transaction are never queued](TASK-262-attention-email-outside-transaction.md) | 005 | In Progress |
 | TASK-263 | [DovetailsOS owner nudges and outbound texts in the events feed](TASK-263-dovetails-os-owner-nudges.md) | 005 | In Progress |
 | TASK-264 | [Gmail sync and email, calls and sender in the events feed](TASK-264-conversations-email.md) | 005 | In Progress |
+| TASK-265 | [draft_estimate MCP tool: one estimator, through the front desk](TASK-265-draft-estimate-mcp-tool.md) | 005 | In Progress |
 | TASK-182 | [On approval, request the deposit and start scheduling](../archive/backlog-done/TASK-182-deposit-request-scheduling.md) | 002 | Done |
 | TASK-001 | Vehicle Mileage Sessions | 001 | Done |
 | TASK-002 | Vehicle Session Recovery | 001 | Done |
