@@ -2,9 +2,10 @@ import { logger } from "@/lib/logger";
 import { draftEstimate } from "@/lib/estimates/ai-draft";
 import type { DraftEstimate, TradeDefinition } from "@/lib/estimates/ai-draft";
 import type { PriceBookEntry } from "@/lib/estimates/item-suggester";
-import { computeMaterials, computeScopeModifier, buildShoppingList } from "@ai-fsm/domain";
+import { billableHours, computeMaterials, computeScopeModifier, buildShoppingList } from "@ai-fsm/domain";
 import type { ScopeTemplate, ScopeComponent, ComplexityFactor, ScopeComponentOption, ServiceMaterial, ScopeComponentValues, ComplexityValues } from "@ai-fsm/domain";
 import { validateMaterialsForTrade } from "@/lib/estimates/guardrails";
+import { rowToPricingSettings } from "@/lib/pricing/settings";
 
 /** Any query surface: the app pool, or the MCP read-only session's executor. */
 export interface DraftQuery {
@@ -265,6 +266,12 @@ export async function runAiDraft(
       categories
     );
 
+    const { rows: settingsRows } = await db.query<Record<string, unknown>>(
+      `SELECT * FROM business_pricing_settings WHERE account_id = $1`,
+      [accountId],
+    );
+    const billingCentsPerHour = rowToPricingSettings(settingsRows[0]).labor_billing_cents_per_hour;
+
     for (const svc of draft.services) {
       const template = templates.find((t) => t.category === svc.service_category);
 
@@ -298,7 +305,15 @@ export async function runAiDraft(
         ? computeScopeModifier(template.complexity_factors, complexityValues)
         : { multiplier: 1, adderCents: 0 };
 
-      if (svc.unit_type === "per_sqft") {
+      if (svc.unit_type === "per_hour") {
+        // Hourly work is priced at this account's billing rate, never the catalog's copy of it.
+        // base_price_cents becomes the live rate too, so the estimate screen (ScopeBuilder,
+        // which starts from base_price_cents) lands on the same price.
+        const hours = billableHours(svc.scope_values);
+        svc.base_price_cents = billingCentsPerHour;
+        svc.labor_hours_typical = hours;
+        svc.adjusted_price_cents = Math.round(billingCentsPerHour * hours * multiplier) + adderCents;
+      } else if (svc.unit_type === "per_sqft") {
         const sqft = findPrimarySqft(svc.scope_values);
         svc.adjusted_price_cents = Math.round(svc.base_price_cents * sqft * multiplier) + adderCents;
       } else {
