@@ -443,6 +443,27 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     expect(r.body.total.cents).toBeGreaterThan(0);
   });
 
+  it("draft_estimate prices General repair — hourly (1018) at this account's billing rate", async () => {
+    draftEstimate.mockImplementationOnce(async (_d: string, priceBook: Array<{ id: string; code: string; name: string; category: string; default_price_cents: number; unit_type: string }>) => {
+      const pb = priceBook.find((p) => p.code === "1018")!;
+      expect(pb.unit_type).toBe("per_hour");
+      return {
+        services: [{
+          service_code: pb.code, service_id: pb.id, service_name: pb.name, service_category: pb.category,
+          base_price_cents: pb.default_price_cents, unit_type: pb.unit_type, add_on_price_cents: null,
+          scope_values: { hours: 1.1 }, complexity_factor_keys: [], trade_detected: "general_repairs", detection_reasons: [],
+        }],
+        notes: "", confidence: "medium", confidence_notes: "", schedule_notes: "", proposal_summary: "Gazebo roof patch",
+        estimated_measurements: [], specified_materials: [],
+        guardrails: { trip_count: "one_trip", difficult_access: false, old_house_risk: false, requires_drying_or_curing: false, coordination_required: false, finish_expectation: "clean" },
+      };
+    });
+    const r = await call("draft_estimate", { description: "Patch a small section of gazebo roof" });
+    expect(r.isError).toBe(false);
+    // 1.1 h rounds up to 1.25 h at the stored $123.45/h (get_pricing_settings above).
+    expect(r.body.services[0]).toMatchObject({ code: "1018", price: { cents: 15431 }, labor_hours_typical: 1.25, materials: { cents: 0 } });
+  });
+
   it("search_materials_price_book returns poplar with its latest observation, only for this account", async () => {
     const r = await call("search_materials_price_book", { query: "poplar" });
     expect(r.body.items.map((i: any) => i.id)).toEqual([poplarA]);

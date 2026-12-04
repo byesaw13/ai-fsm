@@ -386,3 +386,13 @@ export function checkProfitabilityRules(
 
   return violations;
 }
+
+/**
+ * Billable hours for an hourly (per_hour) service, from scope value `hours`:
+ * rounded up to the quarter hour, one hour minimum. Shared by the AI draft
+ * (server) and ScopeBuilder (screen) so both price hourly work the same way.
+ */
+export function billableHours(values: Record<string, unknown>): number {
+  const raw = Number(values.hours);
+  return Math.max(1, Math.ceil((Number.isFinite(raw) ? raw : 0) * 4) / 4);
+}

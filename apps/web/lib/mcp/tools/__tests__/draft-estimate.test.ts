@@ -28,6 +28,7 @@ const CATALOG = [
   { match: /FROM price_book/, rows: [{ id: "pb-1005", code: "1005", name: "Door slab replacement" }] },
   { match: /FROM scope_templates/, rows: [] },
   { match: /FROM trades/, rows: [] },
+  { match: /FROM business_pricing_settings/, rows: [{ labor_billing_cents_per_hour: 11500 }] },
   {
     match: /FROM service_materials/,
     rows: [{ id: "m1", category: "doors", material_name: "Hinges", description: null, quantity_type: "flat", scope_component_key: null, quantity_multiplier: 1, waste_factor: 0, unit: "set", unit_cost_cents: 1500, store_section: null, sort_order: 0, is_optional: false, is_consumable: false, condition_factor_key: null, quantity_flat: 1, price_book_id: null }],
@@ -98,6 +99,21 @@ describe("draft_estimate", () => {
 
     expect(result.named_products).toEqual([{ name: "Moen faucet", units: 2, unit_label: "each", cost: { cents: 37800, formatted: expect.any(String) } }]);
     expect(result.total.cents).toBe(25000 + 1500 + 37800);
+  });
+
+  it("prices an hourly service at the account's billing rate, rounded up to the quarter hour, one hour minimum", async () => {
+    const hourly = (hours: number | string) =>
+      service({ service_code: "1018", service_id: "pb-1018", service_name: "General repair — hourly", service_category: "general_repairs", unit_type: "per_hour", base_price_cents: 9999, scope_values: { hours } });
+    draftEstimate.mockResolvedValue(draft([hourly(1.1), hourly(0.5), hourly("2")]));
+    const { exec, calls } = makeExec([{ match: /FROM price_book/, rows: [{ id: "pb-1018", code: "1018", requires_materials: false }] }, ...CATALOG.slice(1)]);
+
+    const result = (await run(exec, TEST_SESSION, { description: "Patch the gazebo roof" })) as {
+      services: Array<{ price: { cents: number }; labor_hours_typical: number | null }>;
+    };
+
+    expect(result.services.map((s) => s.price.cents)).toEqual([14375, 11500, 23000]); // 1.25 h, 1 h minimum, 2 h
+    expect(result.services.map((s) => s.labor_hours_typical)).toEqual([1.25, 1, 2]);
+    expect(calls.find((c) => /FROM business_pricing_settings/.test(c.text))?.params).toEqual([TEST_SESSION.accountId]);
   });
 
   it("says plainly when the estimator returns nothing", async () => {

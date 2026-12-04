@@ -27,6 +27,8 @@ TASK-264 (Gmail sync) also sits under the floor on the platform row. It adds the
 
 TASK-265 (one estimator) also sits under the floor on the platform row. It adds the read tool `draft_estimate` (`lib/mcp/tools/draft-estimate.ts`) and moves the AI draft route's body to `lib/estimates/ai-draft-run.ts`, which both call. No step on the job path changes. It is In Progress in the backlog index and has a `work-items.json` row until it is Done.
 
+TASK-266 (hourly repair) also sits under the floor on the platform row. Migration 230 adds price-book service 1018 (`per_hour`) and an `hours` field on the general-repairs template; `billableHours` in `@ai-fsm/domain` is shared by the AI draft (`lib/estimates/ai-draft-run.ts`) and `components/ScopeBuilder.tsx`. No step on the job path changes. It is In Progress in the backlog index and has a `work-items.json` row until it is Done.
+
 ## Unused code
 
 Do not delete a source file because it looks unused.

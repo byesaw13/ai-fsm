@@ -11,6 +11,7 @@ import type {
   ComplexityValues,
 } from "@ai-fsm/domain";
 import {
+  billableHours,
   computeScopeModifier,
   checkProfitabilityRules,
   computeMaterials,
@@ -308,6 +309,7 @@ export function ScopeBuilder({ category, serviceCode, unitType, basePriceCents, 
 
     // For per_sqft services, scale base price by the primary area component value
     let effectiveBase = priceWithUnitCount(basePriceCents, addOnPriceCents, unitType, components);
+    if (unitType === "per_hour") effectiveBase = basePriceCents * billableHours(components);
     if (unitType === "per_sqft") {
       const sqftVal = typeof components.wall_sqft === "number" ? components.wall_sqft
                     : typeof components.sqft === "number" ? components.sqft : 0;
