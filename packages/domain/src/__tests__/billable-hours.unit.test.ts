@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billableHours } from "../scope";
+import { billableHours, hourlyPriceCents, usesCategoryMaterials } from "../scope";
 
 describe("billableHours (hourly services)", () => {
   it("rounds up to the quarter hour", () => {
@@ -12,5 +12,18 @@ describe("billableHours (hourly services)", () => {
     expect(billableHours({})).toBe(1);
     expect(billableHours({ hours: "lots" })).toBe(1);
     expect(billableHours({ hours: null })).toBe(1);
+  });
+});
+
+describe("hourly pricing and materials", () => {
+  it("prices hourly work at the account's billing rate, not the catalog copy", () => {
+    expect(hourlyPriceCents(8500, { hours: 2 })).toBe(17000);
+    expect(hourlyPriceCents(8500, {})).toBe(8500);
+  });
+  it("door hardware (1007) and hourly repair (1018) take no category-wide materials", () => {
+    expect(usesCategoryMaterials("1007")).toBe(false);
+    expect(usesCategoryMaterials("1018")).toBe(false);
+    expect(usesCategoryMaterials("1001")).toBe(true);
+    expect(usesCategoryMaterials(null)).toBe(true);
   });
 });

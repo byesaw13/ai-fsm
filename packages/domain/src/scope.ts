@@ -396,3 +396,17 @@ export function billableHours(values: Record<string, unknown>): number {
   const raw = Number(values.hours);
   return Math.max(1, Math.ceil((Number.isFinite(raw) ? raw : 0) * 4) / 4);
 }
+
+/** An hourly service's price: the account's billing rate x billable hours (never the catalog's copy of the rate). */
+export function hourlyPriceCents(billingCentsPerHour: number, values: Record<string, unknown>): number {
+  return Math.round(billingCentsPerHour * billableHours(values));
+}
+
+/**
+ * Whether a service pulls the category-wide material rules (mesh tape, screws, primer for
+ * general_repairs). Door hardware (1007) uses its own kit takeoff; hourly repair (1018)
+ * bills materials separately as named products.
+ */
+export function usesCategoryMaterials(serviceCode: string | null | undefined): boolean {
+  return serviceCode !== "1007" && serviceCode !== "1018";
+}

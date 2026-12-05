@@ -4,6 +4,7 @@ import { getSession } from "@/lib/auth/session";
 import { query } from "@/lib/db";
 import {
   computeMaterials,
+  usesCategoryMaterials,
   groupMaterialsBySection,
   computeEstimate,
   roomSpecsToEstimateSpec,
@@ -151,7 +152,7 @@ export default async function ShoppingListPage({
       }));
 
       const allComputed = snapshotRows.flatMap((snap, index) => {
-        if (snapshotCodes[index] === "1007") return [];
+        if (!usesCategoryMaterials(snapshotCodes[index])) return [];
         const mats = serviceMaterials.filter((m) => m.category === snap.category);
         return computeMaterials(mats, snap.components ?? {}, snap.complexity ?? {});
       });
