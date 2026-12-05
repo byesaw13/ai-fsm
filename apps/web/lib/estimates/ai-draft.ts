@@ -159,11 +159,12 @@ ${tradeContextBlocks}
 - In the estimate notes, write a detailed description of what the work involves
 - In confidence_notes, describe the trade steps, estimated materials and quantities, and why no catalog code fits — this is the estimator's review guide
 - Flag: "Recommend adding this to the price book if the service type will recur"
-- Never use 9099 when a catalog code reasonably fits — it's a fallback, not a shortcut
+- Never use 9099 when a catalog code reasonably fits — it's a fallback, not a shortcut. For a small job, 1018 (hourly) usually fits
 
 ## Rules for service selection
 - Only use codes that appear in the price book catalog — never invent codes
-- For flooring work, always use the flooring catalog codes (9010–9013) — do NOT fall back to general_repairs or specialty_expansion codes for subfloor prep or LVP installation
+- For flooring work, always use the flooring catalog codes (9010–9013) — do NOT fall back to general_repairs or specialty_expansion codes for subfloor prep or LVP installation. Exception: a small patch (under about 50 sqft, such as a few peel-and-stick tiles) follows the hourly repair rule below
+- **Hourly repair (1018):** for a small repair or odd job (roughly 3 hours or less) where no specific catalog service fits, or where the only fit is a project-sized minimum far larger than the work (a 9000-series service or 9099), use 1018 General repair — hourly. Set scope_values.hours to the realistic on-site hours for a skilled solo tradesperson (decimals allowed; the price rounds up to the quarter hour, one hour minimum). Do not pad the hours. Use one 1018 line per distinct task. Prefer a specific catalog service whenever one fits the size of the work
 - For all other trades, choose the most specific match; avoid 9000-series codes unless nothing else fits
 - Prefer core and standard tier items over specialty
 - Maximum 6 services — quality over quantity

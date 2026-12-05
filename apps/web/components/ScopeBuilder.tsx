@@ -10,7 +10,10 @@ import type {
   ScopeComponentValues,
   ComplexityValues,
 } from "@ai-fsm/domain";
+import { usePricingSettings } from "@/app/app/estimates/new/hooks/usePricingSettings";
 import {
+  hourlyPriceCents,
+  usesCategoryMaterials,
   computeScopeModifier,
   checkProfitabilityRules,
   computeMaterials,
@@ -300,6 +303,7 @@ export function ScopeBuilder({ category, serviceCode, unitType, basePriceCents, 
     return () => { cancelled = true; };
   }, [category]);
 
+  const { settings: pricing } = usePricingSettings();
   const { multiplier, adderCents, adjustedPriceCents, effectiveBasePriceCents, violations, computedMaterials, materialTotalCents, laborEstimate, isProductionBased, productionDailyRateCents } = useMemo(() => {
     const empty = { multiplier: 1.0, adderCents: 0, adjustedPriceCents: basePriceCents, effectiveBasePriceCents: basePriceCents, violations: [], computedMaterials: [], materialTotalCents: 0, laborEstimate: null, isProductionBased: false, productionDailyRateCents: null };
     if (!template) return empty;
@@ -308,6 +312,8 @@ export function ScopeBuilder({ category, serviceCode, unitType, basePriceCents, 
 
     // For per_sqft services, scale base price by the primary area component value
     let effectiveBase = priceWithUnitCount(basePriceCents, addOnPriceCents, unitType, components);
+    // Hourly work is billed at the account's rate (pricing settings), however the line was added.
+    if (unitType === "per_hour") effectiveBase = hourlyPriceCents(pricing.labor_billing_cents_per_hour, components);
     if (unitType === "per_sqft") {
       const sqftVal = typeof components.wall_sqft === "number" ? components.wall_sqft
                     : typeof components.sqft === "number" ? components.sqft : 0;
@@ -319,10 +325,10 @@ export function ScopeBuilder({ category, serviceCode, unitType, basePriceCents, 
 
     // TASK-103: door hardware (1007) must not use category-wide general_repairs
     // materials (joint compound, mesh tape, etc.). Kit comes from production takeoff.
-    const rawMats =
-      serviceCode === "1007"
-        ? []
-        : computeMaterials(materialRules, components, complexity);
+    // Hourly repair (1018) bills materials separately as named products.
+    const rawMats = usesCategoryMaterials(serviceCode)
+      ? computeMaterials(materialRules, components, complexity)
+      : [];
     const { allowed: mats } = validateMaterialsForTrade(rawMats, category);
     const matTotal = mats.reduce((sum, m) => sum + m.total_cost_cents, 0);
 
@@ -380,7 +386,7 @@ export function ScopeBuilder({ category, serviceCode, unitType, basePriceCents, 
       isProductionBased: false,
       productionDailyRateCents: null,
     };
-  }, [template, complexity, components, basePriceCents, priceMinCents, addOnPriceCents, unitType, rules, category, materialRules, productionRates, productionModifiers, serviceCode]);
+  }, [template, complexity, components, basePriceCents, priceMinCents, addOnPriceCents, unitType, rules, category, materialRules, productionRates, productionModifiers, serviceCode, pricing.labor_billing_cents_per_hour]);
 
   // Notify parent on changes
   useEffect(() => {
