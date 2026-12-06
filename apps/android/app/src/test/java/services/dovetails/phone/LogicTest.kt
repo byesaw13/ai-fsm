@@ -284,4 +284,65 @@ class LogicTest {
         val next = Logic.Fix(43.0001, -72.0001, now + 60_000L, 10f)
         assertFalse(Logic.shouldSendFix(previous, next, 14.9))
     }
+
+    @Test
+    fun connectPayloadHasTheRadioTheFixAndAStableId() {
+        val mac = "00:22:A0:A6:49:0D"
+        val fix = Logic.Fix(43.0, -72.0, now, 10f)
+        val queued = Logic.queuedLocation("dev", "vehicle_connect", now, mac, fix)
+        assertEquals(Logic.eventId("dev", "vehicle_connect", 0, now), queued.id)
+        assertTrue(queued.payload.contains("\"id\":\"${queued.id}\""))
+        assertTrue(queued.payload.contains("\"kind\":\"vehicle_connect\""))
+        assertTrue(queued.payload.contains(Logic.iso(now)))
+        assertTrue(queued.payload.contains(mac))
+        assertTrue(queued.payload.contains("\"latitude\":43.0"))
+        assertTrue(queued.payload.contains("\"longitude\":-72.0"))
+    }
+
+    @Test
+    fun disconnectWithAnAccurateFixContainsCoordinates() {
+        val fix = Logic.Fix(43.5, -72.25, now, 50f)
+        val queued = Logic.queuedLocation("dev", "vehicle_disconnect", now, "30:C3:D9:19:1E:C3", fix)
+        assertTrue(queued.payload.contains("\"latitude\":43.5"))
+        assertTrue(queued.payload.contains("\"longitude\":-72.25"))
+        assertTrue(queued.payload.contains("30:C3:D9:19:1E:C3"))
+    }
+
+    @Test
+    fun disconnectWithANullFixHasNoLatitude() {
+        val queued = Logic.queuedLocation("dev", "vehicle_disconnect", now, "00:22:A0:A6:49:0D", null)
+        assertFalse(queued.payload.contains("latitude"))
+        assertFalse(queued.payload.contains("longitude"))
+        assertTrue(queued.payload.contains("\"kind\":\"vehicle_disconnect\""))
+        assertTrue(queued.payload.contains("00:22:A0:A6:49:0D"))
+    }
+
+    @Test
+    fun disconnectWithAccuracy80HasNoLatitude() {
+        val coarse = Logic.Fix(43.0, -72.0, now, 80f)
+        val queued = Logic.queuedLocation("dev", "vehicle_disconnect", now, "00:22:A0:A6:49:0D", coarse)
+        assertFalse(queued.payload.contains("latitude"))
+        assertFalse(queued.payload.contains("43.0"))
+        assertTrue(queued.payload.contains("\"kind\":\"vehicle_disconnect\""))
+    }
+
+    @Test
+    fun aLocationUpdateWithoutAnAccurateFixStillReturnsAPayload() {
+        val coarse = Logic.Fix(43.0, -72.0, now, 80f)
+        val queued = Logic.queuedLocation("dev", "location_update", now, null, coarse)
+        assertEquals(Logic.eventId("dev", "location_update", 0, now), queued.id)
+        assertTrue(queued.payload.contains("\"kind\":\"location_update\""))
+        assertFalse(queued.payload.contains("latitude"))
+        assertFalse(queued.payload.contains("vehicle_bluetooth"))
+    }
+
+    @Test
+    fun payloadDoesNotNameThePersonOrTheDevice() {
+        val fix = Logic.Fix(43.0, -72.0, now, 10f)
+        val queued = Logic.queuedLocation("dev", "vehicle_connect", now, "00:22:A0:A6:49:0D", fix)
+        assertFalse(queued.payload.contains("person"))
+        assertFalse(queued.payload.contains("device_id"))
+        assertFalse(queued.payload.contains("external_id"))
+        assertFalse(queued.payload.contains("recordOnly"))
+    }
 }

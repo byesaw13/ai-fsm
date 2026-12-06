@@ -219,4 +219,50 @@ object Logic {
         if (movedMeters >= 40.0) return true
         return elapsed >= 60_000L && movedMeters >= 15.0
     }
+
+    /** One location row for the local queue. The caller decides whether to enqueue it. */
+    data class QueuedLocation(val id: String, val payload: String)
+
+    /**
+     * JSON for one location event. A missing or coarse fix is left out of the
+     * payload; the event is still returned. The server fills in person and device.
+     */
+    fun queuedLocation(
+        deviceId: String,
+        kind: String,
+        timeMs: Long,
+        mac: String?,
+        fix: Fix?,
+    ): QueuedLocation {
+        val id = eventId(deviceId, kind, 0, timeMs)
+        val sendFix = fix?.takeIf { it.accuracyM <= 50f }
+        val payload = buildList {
+            add("\"id\":${jsonString(id)}")
+            add("\"kind\":${jsonString(kind)}")
+            add("\"occurred_at\":${jsonString(iso(timeMs))}")
+            if (mac != null) add("\"vehicle_bluetooth\":${jsonString(mac)}")
+            if (sendFix != null) {
+                add("\"latitude\":${jsonNumber(sendFix.lat)}")
+                add("\"longitude\":${jsonNumber(sendFix.lng)}")
+            }
+        }.joinToString(",", "{", "}")
+        return QueuedLocation(id, payload)
+    }
+
+    private fun jsonString(value: String): String = buildString {
+        append('"')
+        for (c in value) {
+            when (c) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (c.code < 0x20) append("\\u%04x".format(c.code)) else append(c)
+            }
+        }
+        append('"')
+    }
+
+    private fun jsonNumber(value: Double): String = value.toString()
 }

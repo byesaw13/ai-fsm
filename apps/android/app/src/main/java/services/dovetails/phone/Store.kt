@@ -16,7 +16,7 @@ class Store(context: Context) : SQLiteOpenHelper(context.applicationContext, "do
         db.execSQL(
             """CREATE TABLE events (
                  id TEXT PRIMARY KEY,
-                 kind TEXT NOT NULL,          -- sms_in | sms_out | call
+                 kind TEXT NOT NULL,          -- sms_in | sms_out | call | location
                  payload TEXT NOT NULL,       -- JSON for the server
                  attempts INTEGER NOT NULL DEFAULT 0,
                  next_at INTEGER NOT NULL DEFAULT 0,

@@ -38,6 +38,7 @@ object SyncEngine {
         step("Texts in") { uploadInbound(context, api, store) }
         step("Calls") { uploadBatch(api, store, "call", "/api/internal/phone/calls", "calls") }
         step("Texts out") { uploadBatch(api, store, "sms_out", "/api/internal/phone/texts", "texts") }
+        step("Location") { uploadLocations(api, store) }
         step("Reports") { flushReports(context, api, store) }
         step("Outbox") { pullOutbox(context, api, prefs) }
         step("Reports") { flushReports(context, api, store) }
@@ -76,6 +77,30 @@ object SyncEngine {
             n.optString("title", "Customer text"), n.optString("body", ""),
             phone, reply, json.optString("client_id").takeIf { it.isNotBlank() && it != "null" },
         )
+    }
+
+    /** One location event per request. Any 2xx, including off and shadow, drops the row. */
+    private fun uploadLocations(api: Api, store: Store) {
+        while (true) {
+            val events = store.dueEvents("location", 20)
+            if (events.isEmpty()) return
+            for (event in events) {
+                val res = try {
+                    api.post("/api/internal/phone/location", JSONObject(event.payload))
+                } catch (e: Exception) {
+                    store.retryLater(event.id, event.attempts); throw e
+                }
+                when {
+                    res.ok -> store.deleteEvent(event.id)
+                    res.code == 401 -> throw IllegalStateException("Server refused the key")
+                    res.code in 400..499 && event.attempts >= 5 -> store.deleteEvent(event.id)
+                    else -> {
+                        store.retryLater(event.id, event.attempts)
+                        throw IllegalStateException("/api/internal/phone/location answered ${res.code}")
+                    }
+                }
+            }
+        }
     }
 
     private fun uploadBatch(api: Api, store: Store, kind: String, path: String, field: String) {
