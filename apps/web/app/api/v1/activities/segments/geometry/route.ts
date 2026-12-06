@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth/middleware";
 import { queryForSession } from "@/lib/db";
 import { logger } from "@/lib/logger";
+import { liveTrackPointsSql } from "@/lib/location/live-track";
 import { isPrivateLocation } from "@ai-fsm/domain";
 
 export const dynamic = "force-dynamic";
@@ -49,11 +50,7 @@ export const GET = withAuth(async (request: NextRequest, session) => {
       const maxEnd = ends.reduce((a, b) => (a > b ? a : b));
       pts = await queryForSession<EventPt>(
         session,
-        `SELECT occurred_at::text, latitude, longitude
-         FROM location_events
-         WHERE account_id = $1 AND latitude IS NOT NULL AND longitude IS NOT NULL
-           AND occurred_at >= $2::timestamptz AND occurred_at <= $3::timestamptz
-         ORDER BY occurred_at ASC`,
+        liveTrackPointsSql("occurred_at::text, latitude, longitude"),
         [session.accountId, minStart, maxEnd],
       );
     }

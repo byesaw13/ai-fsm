@@ -19,6 +19,7 @@ import {
   shouldLearnHomeCoords,
 } from "@ai-fsm/domain";
 import type { PoolClient } from "pg";
+import { liveTrackPointsSql } from "@/lib/location/live-track";
 import { reduceLocationEvent, stopsAreSamePlace, type OpenSegment } from "@/lib/location/segments";
 import { sendPushToUser, sendPushToOwners } from "@/lib/push/send";
 import {
@@ -388,10 +389,7 @@ export async function ingestLocationEvent(
       let distanceMeters: number | null = null;
       if (open.kind === "drive") {
         const { rows: pts } = await client.query<{ latitude: number; longitude: number }>(
-          `SELECT latitude, longitude FROM location_events
-           WHERE account_id = $1 AND latitude IS NOT NULL AND longitude IS NOT NULL
-             AND occurred_at >= $2::timestamptz AND occurred_at <= $3::timestamptz
-           ORDER BY occurred_at ASC`,
+          liveTrackPointsSql("latitude, longitude"),
           [accountId, open.startedAt, mut.closeOpen.endedAt],
         );
         if (pts.length >= 2) {
