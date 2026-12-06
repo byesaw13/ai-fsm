@@ -57,6 +57,9 @@ class PhoneService : Service() {
         goForeground(statusLine())
         // onCreate often runs before the user can grant Bluetooth. The next start tries again.
         watchBluetooth()
+        // Boot, the alarm, the worker, and a radio kick all land here. Do not start
+        // the location service from the background unless the grant is already held.
+        LocationService.startIfAllowed(this)
         if (loop == null) loop = scope.launch { runLoop() }
         wake.trySend(Unit)
         scheduleAlarm()
@@ -123,7 +126,9 @@ class PhoneService : Service() {
         val error = prefs.lastError
         val seen = prefs.lastCheckInAt
         val time = if (seen > 0) DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(seen)) else "never"
-        return if (error.isNotEmpty()) "Problem: $error" else "Connected · checked in $time"
+        val state = if (error.isNotEmpty()) "Problem: $error" else "Connected · checked in $time"
+        if (LocationService.gateOpen(this)) return state
+        return "$state Location is off until you open the app."
     }
 
     /** Doze stops the loop's timer; an idle-allowed alarm wakes it a few times an hour. */

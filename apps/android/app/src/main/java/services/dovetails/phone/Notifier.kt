@@ -12,6 +12,8 @@ object Notifier {
     const val CHANNEL_SERVICE = "service"
     const val CHANNEL_CUSTOMER = "customer_texts"
     const val SERVICE_ID = 1
+    /** LocationService. A second foreground service needs its own id. */
+    const val LOCATION_ID = 2
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)

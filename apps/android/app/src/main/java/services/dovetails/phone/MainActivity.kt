@@ -80,6 +80,7 @@ class MainActivity : Activity() {
         col.addView(button("1. Allow texts, calls and notifications") { requestPermissions(Permissions.required, 1) })
         col.addView(button("2. Let it run in the background") { askBatteryExemption() })
         col.addView(button("3. Save and connect") { save() })
+        col.addView(button("4. Allow location all the time") { allowLocation() })
         col.addView(button("Sync now") { syncNow() })
 
         status = label("")
@@ -91,6 +92,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // The system "Allow all the time" page returns here, not only through the permission callback.
+        LocationService.startIfAllowed(this)
         refresh()
     }
 
@@ -102,8 +105,37 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         loadSims()
+        // Fine location first. Background is its own request, or Android ignores it.
+        if (requestCode == REQUEST_FINE_LOCATION && fineGranted() && backgroundMissing()) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQUEST_BACKGROUND_LOCATION)
+        } else {
+            LocationService.startIfAllowed(this)
+        }
         refresh()
     }
+
+    private fun allowLocation() {
+        if (!fineGranted()) {
+            requestPermissions(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                REQUEST_FINE_LOCATION,
+            )
+            return
+        }
+        if (backgroundMissing()) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQUEST_BACKGROUND_LOCATION)
+            return
+        }
+        LocationService.startIfAllowed(this)
+    }
+
+    private fun fineGranted(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /** API 29+ only. Background location does not exist before that. */
+    private fun backgroundMissing(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED
 
     @SuppressLint("MissingPermission")
     private fun loadSims() {
@@ -193,5 +225,10 @@ class MainActivity : Activity() {
         }
         status.text = lines.joinToString("\n")
         status.visibility = View.VISIBLE
+    }
+
+    companion object {
+        private const val REQUEST_FINE_LOCATION = 4
+        private const val REQUEST_BACKGROUND_LOCATION = 5
     }
 }
