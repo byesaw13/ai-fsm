@@ -199,4 +199,24 @@ object Logic {
         fun withPart(ok: Boolean): SendState =
             if (ok) copy(partsOk = partsOk + 1) else copy(partsFailed = partsFailed + 1)
     }
+
+    val TRUCK_RADIOS = setOf("00:22:A0:A6:49:0D", "30:C3:D9:19:1E:C3")
+
+    fun vehicleEventKind(mac: String?, connected: Boolean): String? {
+        val key = mac?.trim()?.uppercase() ?: return null
+        if (key !in TRUCK_RADIOS) return null
+        return if (connected) "vehicle_connect" else "vehicle_disconnect"
+    }
+
+    data class Fix(val lat: Double, val lng: Double, val timeMs: Long, val accuracyM: Float)
+
+    /** 40 m matches the server stop anchor. A coarse fix is dropped. */
+    fun shouldSendFix(previous: Fix?, next: Fix, movedMeters: Double): Boolean {
+        if (next.accuracyM > 50f) return false
+        if (previous == null) return true
+        val elapsed = next.timeMs - previous.timeMs
+        if (elapsed < 15_000L) return false
+        if (movedMeters >= 40.0) return true
+        return elapsed >= 60_000L && movedMeters >= 15.0
+    }
 }

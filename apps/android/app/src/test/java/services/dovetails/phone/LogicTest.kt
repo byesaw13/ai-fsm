@@ -167,4 +167,74 @@ class LogicTest {
         assertEquals("Line one\nLine two [attachment]", Logic.mmsBody(listOf("Line one", "Line two"), 0, 1, false))
         assertNull(Logic.mmsBody(listOf("  "), 0, 0, false))
     }
+
+    // Truck radios and GPS fixes
+
+    @Test
+    fun headphonesAreNotATruck() {
+        assertNull(Logic.vehicleEventKind("AA:BB:CC:DD:EE:FF", true))
+        assertNull(Logic.vehicleEventKind("AA:BB:CC:DD:EE:FF", false))
+    }
+
+    @Test
+    fun ramRadioConnectsAndDisconnects() {
+        assertEquals("vehicle_connect", Logic.vehicleEventKind("00:22:A0:A6:49:0D", true))
+        assertEquals("vehicle_disconnect", Logic.vehicleEventKind("00:22:A0:A6:49:0D", false))
+    }
+
+    @Test
+    fun lowercaseRamMacStillMatches() {
+        assertEquals("vehicle_connect", Logic.vehicleEventKind("00:22:a0:a6:49:0d", true))
+    }
+
+    @Test
+    fun gmcRadioConnects() {
+        assertEquals("vehicle_connect", Logic.vehicleEventKind("30:C3:D9:19:1E:C3", true))
+    }
+
+    @Test
+    fun aMissingMacIsNotATruck() {
+        assertNull(Logic.vehicleEventKind(null, true))
+        assertNull(Logic.vehicleEventKind(null, false))
+    }
+
+    @Test
+    fun aCoarseFixIsNotSent() {
+        val coarse = Logic.Fix(43.0, -72.0, now, 80f)
+        assertFalse(Logic.shouldSendFix(null, coarse, 0.0))
+    }
+
+    @Test
+    fun theFirstAccurateFixIsSent() {
+        val first = Logic.Fix(43.0, -72.0, now, 10f)
+        assertTrue(Logic.shouldSendFix(null, first, 0.0))
+    }
+
+    @Test
+    fun aFixTenSecondsLaterIsNotSentEvenIfItMovedFar() {
+        val previous = Logic.Fix(43.0, -72.0, now, 10f)
+        val next = Logic.Fix(43.001, -72.001, now + 10_000L, 10f)
+        assertFalse(Logic.shouldSendFix(previous, next, 100.0))
+    }
+
+    @Test
+    fun aFixTwentySecondsLaterThatMovedFortyMetersIsSent() {
+        val previous = Logic.Fix(43.0, -72.0, now, 10f)
+        val next = Logic.Fix(43.001, -72.001, now + 20_000L, 10f)
+        assertTrue(Logic.shouldSendFix(previous, next, 40.0))
+    }
+
+    @Test
+    fun aFixSixtySecondsLaterThatMovedFifteenMetersIsSent() {
+        val previous = Logic.Fix(43.0, -72.0, now, 10f)
+        val next = Logic.Fix(43.0001, -72.0001, now + 60_000L, 10f)
+        assertTrue(Logic.shouldSendFix(previous, next, 15.0))
+    }
+
+    @Test
+    fun aFixSixtySecondsLaterThatBarelyMovedIsNotSent() {
+        val previous = Logic.Fix(43.0, -72.0, now, 10f)
+        val next = Logic.Fix(43.00005, -72.00005, now + 60_000L, 10f)
+        assertFalse(Logic.shouldSendFix(previous, next, 5.0))
+    }
 }
