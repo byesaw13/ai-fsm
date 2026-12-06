@@ -237,4 +237,51 @@ class LogicTest {
         val next = Logic.Fix(43.00005, -72.00005, now + 60_000L, 10f)
         assertFalse(Logic.shouldSendFix(previous, next, 5.0))
     }
+
+    @Test
+    fun accuracyOfExactlyFiftyMetersIsSent() {
+        val fix = Logic.Fix(43.0, -72.0, now, 50f)
+        assertTrue(Logic.shouldSendFix(null, fix, 0.0))
+    }
+
+    @Test
+    fun accuracyJustOverFiftyMetersIsNotSent() {
+        val fix = Logic.Fix(43.0, -72.0, now, 50.1f)
+        assertFalse(Logic.shouldSendFix(null, fix, 0.0))
+    }
+
+    @Test
+    fun aFixAtExactlyFifteenSecondsThatMovedFortyMetersIsSent() {
+        val previous = Logic.Fix(43.0, -72.0, now, 10f)
+        val next = Logic.Fix(43.001, -72.001, now + 15_000L, 10f)
+        assertTrue(Logic.shouldSendFix(previous, next, 40.0))
+    }
+
+    @Test
+    fun aFixOneMillisecondBeforeFifteenSecondsIsNotSentEvenIfItMovedFar() {
+        val previous = Logic.Fix(43.0, -72.0, now, 10f)
+        val next = Logic.Fix(43.001, -72.001, now + 14_999L, 10f)
+        assertFalse(Logic.shouldSendFix(previous, next, 100.0))
+    }
+
+    @Test
+    fun aFixThatMovedJustUnderFortyMetersIsNotSent() {
+        val previous = Logic.Fix(43.0, -72.0, now, 10f)
+        val next = Logic.Fix(43.001, -72.001, now + 20_000L, 10f)
+        assertFalse(Logic.shouldSendFix(previous, next, 39.9))
+    }
+
+    @Test
+    fun aFixOneMillisecondBeforeOneMinuteIsNotSentEvenIfItDrifted() {
+        val previous = Logic.Fix(43.0, -72.0, now, 10f)
+        val next = Logic.Fix(43.0001, -72.0001, now + 59_999L, 10f)
+        assertFalse(Logic.shouldSendFix(previous, next, 15.0))
+    }
+
+    @Test
+    fun aFixAtOneMinuteThatMovedJustUnderFifteenMetersIsNotSent() {
+        val previous = Logic.Fix(43.0, -72.0, now, 10f)
+        val next = Logic.Fix(43.0001, -72.0001, now + 60_000L, 10f)
+        assertFalse(Logic.shouldSendFix(previous, next, 14.9))
+    }
 }
