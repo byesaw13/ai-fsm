@@ -37,6 +37,8 @@ class PhoneService : Service() {
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var loop: Job? = null
     private val observers = mutableListOf<ContentObserver>()
+    /** Truck radios. Stays null until BLUETOOTH_CONNECT is granted. */
+    private var bluetooth: BluetoothWatcher? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -47,11 +49,14 @@ class PhoneService : Service() {
         watch(Uri.parse("content://sms"))
         watch(Uri.parse("content://mms"))
         watch(CallLog.Calls.CONTENT_URI)
+        watchBluetooth()
         SyncWorker.schedulePeriodic(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         goForeground(statusLine())
+        // onCreate often runs before the user can grant Bluetooth. The next start tries again.
+        watchBluetooth()
         if (loop == null) loop = scope.launch { runLoop() }
         wake.trySend(Unit)
         scheduleAlarm()
@@ -59,6 +64,8 @@ class PhoneService : Service() {
     }
 
     override fun onDestroy() {
+        BluetoothWatcher.unregister(this, bluetooth)
+        bluetooth = null
         observers.forEach { contentResolver.unregisterContentObserver(it) }
         scope.cancel()
         super.onDestroy()
@@ -71,6 +78,11 @@ class PhoneService : Service() {
         } else {
             startForeground(Notifier.SERVICE_ID, n)
         }
+    }
+
+    private fun watchBluetooth() {
+        if (bluetooth != null) return
+        bluetooth = BluetoothWatcher.register(this)
     }
 
     private fun watch(uri: Uri) {
