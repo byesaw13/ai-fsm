@@ -40,9 +40,14 @@ class LocationService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        goForeground()
+        // Not sticky. A revoked grant makes startForeground throw, and a sticky
+        // restart would kill the process in a loop. PhoneService starts us again.
+        if (!goForeground()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         requestUpdates()
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -56,12 +61,18 @@ class LocationService : Service() {
         super.onDestroy()
     }
 
-    private fun goForeground() {
+    /** False when Android refuses the location foreground service. Does not throw. */
+    private fun goForeground(): Boolean {
         val n = Notifier.serviceNotification(this, "Sharing truck location")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(Notifier.LOCATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-        } else {
-            startForeground(Notifier.LOCATION_ID, n)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(Notifier.LOCATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            } else {
+                startForeground(Notifier.LOCATION_ID, n)
+            }
+            true
+        } catch (_: SecurityException) {
+            false
         }
     }
 
@@ -93,6 +104,9 @@ class LocationService : Service() {
 
     private fun onFix(location: Location) {
         if (!location.hasAccuracy() || location.accuracy > 50f) return
+        // GPS and fused share one listener and can deliver out of order.
+        val held = LastFix.current
+        if (held != null && location.time < held.timeMs) return
         val fix = Logic.Fix(location.latitude, location.longitude, location.time, location.accuracy)
         LastFix.current = fix
         val previous = lastSent
