@@ -41,11 +41,17 @@ AI "is this business?" check, as with the gateway; personal ones are skipped.
 1. **Server.** In `/opt/business/ai-fsm` env, set
    `PHONE_APP_KEY=$(openssl rand -hex 32)`. Leave `SMS_TRANSPORT=gateway` for
    now. Deploy (migration 223 runs).
-2. **APK.** Download `dovetails-phone-apk` from the latest "android" GitHub
-   Actions run (or build: `cd apps/android && ./gradlew assembleDebug`). On the
-   phone, open the file and allow "install unknown apps" for the browser or
-   Files app. It is not on the Play Store: Google does not allow call log and
-   SMS access for apps that are not the default dialer or texting app.
+2. **APK.** On the phone, open
+   <https://github.com/byesaw13/ai-fsm/releases/download/phone-1.2.0/dovetails-phone-1.2.0.apk>
+   and allow "install unknown apps" for the browser. It is not on the Play
+   Store: Google does not allow call log and SMS access for apps that are not
+   the default dialer or texting app. Later versions replace that file at the
+   same kind of address, `phone-<version>/dovetails-phone-<version>.apk`.
+   If Android says the package conflicts, uninstall Dovetails Phone first.
+   The copy on the phone today (1.0.0) was signed with a different key, so
+   the first 1.2.0 install needs that uninstall. After that, the next signed
+   build installs over it. Calls and texts already on the server stay. Enter
+   the same server address and the same phone key. Do not generate a new key.
 3. **Open Dovetails Phone.** Enter the FSM address (the HTTPS Cloudflare
    Tunnel hostname, the same one the installed web app uses) and the phone key.
    Pick the business SIM.
