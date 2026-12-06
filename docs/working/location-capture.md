@@ -33,7 +33,9 @@ phone-app key, not `LOCATION_INTERNAL_KEY`):
 
 - `vehicle_connect` and `vehicle_disconnect` for the two truck radios: RAM
   `00:22:A0:A6:49:0D`, GMC `30:C3:D9:19:1E:C3`. Bluetooth ACL on the phone. No
-  Bluetooth scan. Connect opens a drive. Disconnect opens a stop.
+  Bluetooth scan. Connect opens a drive. A disconnect opens the parked stop only
+  when that event includes coordinates. Without coordinates, the stop waits for
+  a later `location_update`.
 - `location_update` from the phone's GPS. A fix coarser than 50 meters is not
   sent. The first accurate fix is sent. After that: at least 15 seconds, then
   either 40 meters moved, or 60 seconds and 15 meters.
@@ -213,9 +215,10 @@ The business phone produces `vehicle_connect` / `vehicle_disconnect` (Bluetooth
 ACL on the phone; no Bluetooth scan). Those events carry `vehicle_bluetooth`
 (the car-stereo MAC); the ingest resolves it against `vehicles.bluetooth_id`
 and **opens a vehicle-tagged drive** on connect, and on disconnect closes that
-drive and opens a stop. So a logged trip auto-attributes to the right truck —
-the timeline pre-selects it. Home Assistant posts the same kinds only if
-location is rolled back.
+drive. The parked stop opens only when that disconnect includes coordinates.
+Without coordinates, the stop waits for a later `location_update`. So a logged
+trip auto-attributes to the right truck — the timeline pre-selects it. Home
+Assistant posts the same kinds only if location is rolled back.
 
 - Map each vehicle's Bluetooth + default in **Vehicles** (`/app/mileage/vehicles`):
   RAM `00:22:A0:A6:49:0D`, GMC Acadia `30:C3:D9:19:1E:C3`; mark the RAM default.
@@ -242,8 +245,9 @@ segment at a time:
   - `in_vehicle` → ensure a **drive** is open.
   - `still` → close an open drive, open a **stop** here (address fills in via `location_update`).
   - other → no transition.
-- `vehicle_disconnect` → close the open drive and, when the event includes location
-  data, open the parked stop immediately.
+- `vehicle_disconnect` → close the open drive and, when the event includes
+  coordinates, open the parked stop immediately. Without coordinates, the stop
+  waits for a later `location_update`.
 - `location_update` → enrich an open stop that is missing its address/coords.
   If no segment is open because a drive just closed, open a stop from the
   location update.
