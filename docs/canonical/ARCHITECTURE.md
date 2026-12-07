@@ -10,7 +10,7 @@ Dovetails FSM is a pnpm monorepo with a Next.js web app, shared domain package, 
 |---|---|---|
 | Web app | `apps/web` | Owner/admin/tech UI and API routes. |
 | Worker | `services/worker` | Background notification, queue, and automation processing. |
-| Phone app | `apps/android` | Sideloaded Kotlin app on the business Android phone. Sends queued service texts, uploads customer texts and call records to `/api/internal/phone/*`. Not a pnpm workspace; built with Gradle. |
+| Phone app | [byesaw13/dovetails-phone](https://github.com/byesaw13/dovetails-phone) | Sideloaded Kotlin app on the business Android phone. Its own repo. Sends queued service texts, uploads customer texts and call records, and posts truck location to `/api/internal/phone/*`. |
 | DovetailsOS endpoint | `apps/web/app/api/mcp`, `apps/web/lib/mcp` | In progress, not deployed (Phase 5, TASK-261): MCP (streamable HTTP) front desk for DovetailsOS and the owner's Claude and ChatGPT apps. Read tools on live data, a pricing tool backed by the pricing engine, an events feed, and write tools that call `/api/v1/*`. |
 | Domain package | `packages/domain` | Shared schemas, constants, status labels, and Dovetails-specific domain helpers. |
 | Database migrations | `db/migrations` | SQL schema, policies, and additive migrations. |

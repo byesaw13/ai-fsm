@@ -1,9 +1,10 @@
 # Location Capture — ingest contract (TASK-024)
 
 Passive, location-based activity capture. The installed PWA cannot do background
-geolocation, so location transitions are fed in from the **Home Assistant
-Companion app** (native background location) via an authenticated ingest
-endpoint. Events are reduced into **stop / drive segments** that the owner labels
+geolocation. After cutover, the business phone app
+([dovetails-phone](https://github.com/byesaw13/dovetails-phone) 1.2.0) is the
+location source. Home Assistant Companion remains the rollback
+path. Events are reduced into **stop / drive segments** that the owner labels
 into the activity ledger later. Segments are provisional and never touch
 `activity_entries` / profitability until labelled.
 
@@ -13,13 +14,65 @@ label-it timeline UI are tracked as later slices of TASK-024.
 ## Pipeline
 
 ```
-HA Companion app (zones + background GPS + detected-activity)
-  → HA automation → n8n / MQTT bridge (reuses the SMS-intake transport)
+Dovetails Phone (byesaw13/dovetails-phone 1.2.0)
+  → POST /api/internal/phone/location  (phone-app key, not LOCATION_INTERNAL_KEY)
+    → location_events (raw, append-only)
+    → reducer → location_segments (stop/drive, provisional)
+      → [later] owner labels a segment → activity_entries row
+
+Previous path, used again only if location is rolled back:
+Home Assistant Companion
+  → HA automation
     → POST /api/internal/location  (x-api-key: $LOCATION_INTERNAL_KEY)
-      → location_events (raw, append-only)
-      → reducer → location_segments (stop/drive, provisional)
-        → [later] owner labels a segment → activity_entries row
+      → same location_events and reducer
 ```
+
+## Phone source (after cutover)
+
+The phone posts only these kinds, to `POST /api/internal/phone/location` (the
+phone-app key, not `LOCATION_INTERNAL_KEY`):
+
+- `vehicle_connect` and `vehicle_disconnect` for the two truck radios: RAM
+  `00:22:A0:A6:49:0D`, GMC `30:C3:D9:19:1E:C3`. Bluetooth ACL on the phone. No
+  Bluetooth scan. Connect opens a drive. A disconnect opens the parked stop only
+  when that event includes coordinates. Without coordinates, the stop waits for
+  a later `location_update`.
+- `location_update` from the phone's GPS. A fix coarser than 50 meters is not
+  sent. The first accurate fix is sent. After that: at least 15 seconds, then
+  either 40 meters moved, or 60 seconds and 15 meters.
+
+The phone does not send `activity_change`, `zone_enter`, `zone_leave`, or a
+street address.
+
+The server forces `device_id` to `dovetails-phone`. The client cannot set
+person, device_id, or external_id.
+
+Mode env `PHONE_LOCATION` on the web process:
+
+- Unset, empty, or anything other than the two modes below: `off`. The route
+  returns `{ ok: true, recorded: "off" }` and writes nothing.
+- `shadow`: inserts `location_events` with `external_id` `shadow:<phone event
+  id>`, skips the reducer, returns `{ ok: true, recorded: "shadow" }`.
+- `live`: the same reducer as Home Assistant, using the phone event id (no
+  `shadow:` prefix) and `device_id` `dovetails-phone`.
+
+The `shadow:` prefix matters: a later live post of the same phone id is not
+treated as a duplicate.
+
+Do not run Home Assistant and the phone into the reducer on the same day.
+Shadow is the overlap mode. Live means the nine automations under **HA-side
+setup** are off.
+
+A `location_update` is not stored when there is no open mileage session: it
+returns `{ ok: true, ignored: "no_active_workday" }`; shadow does not skip that
+gate, and a truck connect still records.
+
+Before `live`, `LOCATION_PERSON_MAP` must include
+`"dovetails-phone": "<the same users.id already used for person.nick>"`. If
+that key is missing, the drive still records and clock-in is skipped.
+
+`POST /api/internal/location` is the previous path. It is used again only if
+location is rolled back.
 
 ## Endpoint
 
@@ -159,23 +212,28 @@ vehicle_session_id}` and `vehicles.{bluetooth_id, is_default}`. Geo helpers:
 
 ## Bluetooth-triggered, vehicle-aware capture (TASK-025 slice 2)
 
-The phone's `bluetooth_connection` sensor identifies which vehicle it's in. New
-ingest event kinds `vehicle_connect` / `vehicle_disconnect` carry
-`vehicle_bluetooth` (the car-stereo MAC); the ingest resolves it against
-`vehicles.bluetooth_id` and **opens a vehicle-tagged drive** on connect, closes
-it on disconnect. So a logged trip auto-attributes to the right truck — the
-timeline pre-selects it.
+The business phone produces `vehicle_connect` / `vehicle_disconnect` (Bluetooth
+ACL on the phone; no Bluetooth scan). Those events carry `vehicle_bluetooth`
+(the car-stereo MAC); the ingest resolves it against `vehicles.bluetooth_id`
+and **opens a vehicle-tagged drive** on connect, and on disconnect closes that
+drive. The parked stop opens only when that disconnect includes coordinates.
+Without coordinates, the stop waits for a later `location_update`. So a logged
+trip auto-attributes to the right truck — the timeline pre-selects it. Home
+Assistant posts the same kinds only if location is rolled back.
 
 - Map each vehicle's Bluetooth + default in **Vehicles** (`/app/mileage/vehicles`):
   RAM `00:22:A0:A6:49:0D`, GMC Acadia `30:C3:D9:19:1E:C3`; mark the RAM default.
   Match is tolerant of a stored `"MAC (Name)"` string. The Pathfinder has no BT —
   its drives fall back to the default vehicle, owner-reassignable.
 - Distance now **accumulates** great-circle legs over the GPS points captured
-  during the drive (a periodic-GPS automation posts points while `in_vehicle`),
-  instead of a single straight line. Still owner-confirmed.
+  during the drive (phone `location_update` posts after cutover; the Home
+  Assistant drive-point automation is the previous path), instead of a single
+  straight line. Still owner-confirmed.
 - HA: `rest_command` gains `vehicle_bluetooth`; four automations
   (RAM/GMC × connect/disconnect) watch `connected_paired_devices`, plus a
-  drive-GPS-point automation. See `ha-location-capture.yaml`.
+  drive-GPS-point automation. See `ha-location-capture.yaml`. After cutover
+  those automations are off. They are part of the nine named under **HA-side
+  setup**. Do not delete them from `automations.yaml`.
 
 ## Segmentation rules (reducer)
 
@@ -188,8 +246,9 @@ segment at a time:
   - `in_vehicle` → ensure a **drive** is open.
   - `still` → close an open drive, open a **stop** here (address fills in via `location_update`).
   - other → no transition.
-- `vehicle_disconnect` → close the open drive and, when HA includes location
-  data, open the parked stop immediately.
+- `vehicle_disconnect` → close the open drive and, when the event includes
+  coordinates, open the parked stop immediately. Without coordinates, the stop
+  waits for a later `location_update`.
 - `location_update` → enrich an open stop that is missing its address/coords.
   If no segment is open because a drive just closed, open a stop from the
   location update.
@@ -201,6 +260,26 @@ The reducer also normalizes common address/zone text into readable labels such
 as Home Depot, Ferguson, Transfer station, Hardware store, Gas stop, and Home.
 
 ## HA-side setup (slice 3)
+
+This is the previous path. After cutover the phone is the location source
+(`PHONE_LOCATION=live`) and these nine automations are off. Do not delete them
+from `automations.yaml`. Off is the rollback. Leave `fsm_day_review_push_schedule`
+on. Leave house automations on.
+
+- `fsm_location_zone_transition`
+- `fsm_location_activity_change`
+- `fsm_vehicle_connect_ram`
+- `fsm_vehicle_disconnect_ram`
+- `fsm_vehicle_connect_gmc`
+- `fsm_vehicle_disconnect_gmc`
+- `fsm_location_drive_point`
+- `fsm_location_geocode_update`
+- `fsm_start_day_prompt_ram`
+
+Location rollback: set `PHONE_LOCATION=off`, recreate the web container, turn
+those nine automations back on. Segments already written stay. The next truck
+connect comes from Home Assistant again. The Companion app setup later in this
+section is that rollback path.
 
 The HA wiring is a direct `rest_command` → FSM ingest (no n8n hop needed; the
 endpoint is idempotent). Canonical config: **`ha-location-capture.yaml`** in this
@@ -214,15 +293,16 @@ Entities used (Nick's Samsung S25 Ultra):
 - `sensor.nick_s_s25_ultra_geocoded_location` — reverse-geocoded stop address.
 - `sensor.nick_s_s25_ultra_bluetooth_connection` — vehicle connect/disconnect.
 
-Installed automations cover **zone transition** (enter/leave), **detected
+Installed automations (off after cutover; on again only for location rollback)
+cover **zone transition** (enter/leave), **detected
 activity change** (filtered to `in_vehicle`/`still`), vehicle Bluetooth
 connect/disconnect, drive GPS points, and still-only geocode enrichment. Vehicle
 disconnect posts the current address and then sends a delayed `location_update`
 45 seconds later so the stop label can settle after parking.
 
-One-time phone setup (Android Companion app): enable the **Background location**,
-**Detected activity**, and **Geocoded location** sensors and grant "Always"
-location permission. Add an HA **zone** for each regular supply house (Home
+One-time phone setup for the rollback path (Android Companion app): enable the
+**Background location**, **Detected activity**, and **Geocoded location** sensors
+and grant "Always" location permission. Add an HA **zone** for each regular supply house (Home
 already exists). Zones are optional — the activity-change feed captures arbitrary
 customer stops too; zones just make recurring places self-label.
 

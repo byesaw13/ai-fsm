@@ -1,7 +1,8 @@
 # Dovetails Phone: setup and switch-over (TASK-260)
 
 Our own Android app on the business phone. It replaces the SMS Gateway app.
-Code: `apps/android`. Server: `apps/web/app/api/internal/phone/*`,
+Code: [byesaw13/dovetails-phone](https://github.com/byesaw13/dovetails-phone).
+Server: `apps/web/app/api/internal/phone/*`,
 `apps/web/lib/db/phone.ts`, `apps/web/lib/phone-app/ingest.ts`, migration 223.
 
 ## What it does
@@ -14,6 +15,8 @@ Code: `apps/android`. Server: `apps/web/app/api/internal/phone/*`,
 | A call with a customer's number (in or out, answered, missed, voicemail) | A timeline line on the customer page with the length of the call. |
 | A missed call or voicemail from a customer | A push alert, and **Call back** in Needs Attention until you call or text them. |
 | The FSM sends a text (on the way, reminder, quote, invoice, portal link) | Queued in `phone_outbox`, pulled by the phone within about 20 seconds, sent on the business SIM, and marked sent, delivered or failed. |
+| Truck Bluetooth connect or disconnect | `vehicle_connect` or `vehicle_disconnect` on `POST /api/internal/phone/location` for the RAM or GMC radio. Bluetooth ACL on the phone. No Bluetooth scan. |
+| GPS during the workday | `location_update` from the phone's GPS on the same route. A fix coarser than 50 meters is not sent. |
 
 Not stored: calls and texts with numbers that are not customers (dropped on the
 server), and any audio. Inbound texts from unknown numbers still go through the
@@ -39,20 +42,31 @@ AI "is this business?" check, as with the gateway; personal ones are skipped.
 1. **Server.** In `/opt/business/ai-fsm` env, set
    `PHONE_APP_KEY=$(openssl rand -hex 32)`. Leave `SMS_TRANSPORT=gateway` for
    now. Deploy (migration 223 runs).
-2. **APK.** Download `dovetails-phone-apk` from the latest "android" GitHub
-   Actions run (or build: `cd apps/android && ./gradlew assembleDebug`). On the
-   phone, open the file and allow "install unknown apps" for the browser or
-   Files app. It is not on the Play Store: Google does not allow call log and
-   SMS access for apps that are not the default dialer or texting app.
+2. **APK.** On the phone, open
+   <https://github.com/byesaw13/dovetails-phone/releases/download/phone-1.2.0/dovetails-phone-1.2.0.apk>
+   and allow "install unknown apps" for the browser. It is not on the Play
+   Store: Google does not allow call log and SMS access for apps that are not
+   the default dialer or texting app. Later versions replace that file at the
+   same kind of address, `phone-<version>/dovetails-phone-<version>.apk`.
+   If Android says the package conflicts, uninstall Dovetails Phone first.
+   The copy on the phone today (1.0.0) was signed with a different key, so
+   the first 1.2.0 install needs that uninstall. After that, the next signed
+   build installs over it. Calls and texts already on the server stay. Enter
+   the same server address and the same phone key. Do not generate a new key.
 3. **Open Dovetails Phone.** Enter the FSM address (the HTTPS Cloudflare
    Tunnel hostname, the same one the installed web app uses) and the phone key.
    Pick the business SIM.
-4. Tap **1. Allow texts, calls and notifications** and allow all.
+4. Tap **1. Allow texts, calls and notifications** and allow all. The first
+   permission button also asks for nearby devices, which is how the truck radios
+   are seen. Button label is still "Allow texts, calls and notifications".
 5. Tap **2. Let it run in the background** and allow. Without this Android
    delays texts when the phone sleeps. On Samsung, also set Settings → Apps →
    Dovetails Phone → Battery → **Unrestricted**.
 6. Tap **3. Save and connect**. The status shows a check-in time. The first
    pass uploads the last 7 days of customer calls and texts.
+7. A further step asks for precise location while the app is open, then the
+   system page for "Allow all the time". Without "Allow all the time", truck GPS
+   stays off until the app is opened.
 
 ## Switch over
 
@@ -69,6 +83,69 @@ AI "is this business?" check, as with the gateway; personal ones are skipped.
 **Roll back:** set `SMS_TRANSPORT=gateway`, restart web, and turn the gateway's
 webhooks back on. Texts already queued in `phone_outbox` are not moved; they
 expire after 2 hours.
+
+## Location
+
+After cutover the business phone app ([dovetails-phone](https://github.com/byesaw13/dovetails-phone) 1.2.0) is
+the location source. Home Assistant Companion remains the rollback path.
+
+The phone posts only these kinds, to `POST /api/internal/phone/location` (the
+phone-app key, not `LOCATION_INTERNAL_KEY`):
+
+- `vehicle_connect` and `vehicle_disconnect` for the two truck radios: RAM
+  `00:22:A0:A6:49:0D`, GMC `30:C3:D9:19:1E:C3`. Bluetooth ACL on the phone. No
+  Bluetooth scan.
+- `location_update` from the phone's GPS. A fix coarser than 50 meters is not
+  sent. The first accurate fix is sent. After that: at least 15 seconds, then
+  either 40 meters moved, or 60 seconds and 15 meters.
+
+The phone does not send `activity_change`, `zone_enter`, `zone_leave`, or a
+street address.
+
+The server forces `device_id` to `dovetails-phone`. The client cannot set
+person, device_id, or external_id.
+
+Mode env `PHONE_LOCATION` on the web process:
+
+- Unset, empty, or anything other than the two modes below: `off`. The route
+  returns `{ ok: true, recorded: "off" }` and writes nothing.
+- `shadow`: inserts `location_events` with `external_id` `shadow:<phone event
+  id>`, skips the reducer, returns `{ ok: true, recorded: "shadow" }`.
+- `live`: the same reducer as Home Assistant, using the phone event id (no
+  `shadow:` prefix) and `device_id` `dovetails-phone`.
+
+The `shadow:` prefix matters: a later live post of the same phone id is not
+treated as a duplicate.
+
+Do not run Home Assistant and the phone into the reducer on the same day.
+Shadow is the overlap mode. Live means the nine automations below are off.
+
+A `location_update` is not stored when there is no open mileage session: it
+returns `{ ok: true, ignored: "no_active_workday" }`; shadow does not skip that
+gate, and a truck connect still records.
+
+Before `live`, `LOCATION_PERSON_MAP` must include
+`"dovetails-phone": "<the same users.id already used for person.nick>"`. If
+that key is missing, the drive still records and clock-in is skipped.
+
+After cutover, turn these Home Assistant automations off. Do not delete them
+from `automations.yaml`. Off is the rollback:
+
+- `fsm_location_zone_transition`
+- `fsm_location_activity_change`
+- `fsm_vehicle_connect_ram`
+- `fsm_vehicle_disconnect_ram`
+- `fsm_vehicle_connect_gmc`
+- `fsm_vehicle_disconnect_gmc`
+- `fsm_location_drive_point`
+- `fsm_location_geocode_update`
+- `fsm_start_day_prompt_ram`
+
+Leave `fsm_day_review_push_schedule` on. Leave house automations on.
+
+**Location rollback:** set `PHONE_LOCATION=off`, recreate the web container,
+turn those nine automations back on. Segments already written stay. The next
+truck connect comes from Home Assistant again.
 
 ## Updates and signing
 
@@ -87,10 +164,9 @@ keytool -genkeypair -v -keystore dovetails-phone.jks -alias dovetails-phone \
 base64 -w0 dovetails-phone.jks   # → secret DOVETAILS_PHONE_KEYSTORE_B64
 ```
 
-Add repository secrets `DOVETAILS_PHONE_KEYSTORE_B64` and
-`DOVETAILS_PHONE_KEYSTORE_PASSWORD`; the android workflow then also builds a
-signed release APK. Bump `versionCode` in `apps/android/app/build.gradle.kts`
-for every release.
+The signing secrets live on `byesaw13/dovetails-phone`, not in this repo.
+That repo's workflow builds the signed release APK. Bump `versionCode` in
+`app/build.gradle.kts` there for every release.
 
 ## Known limits
 
