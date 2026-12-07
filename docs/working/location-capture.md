@@ -1,8 +1,9 @@
 # Location Capture — ingest contract (TASK-024)
 
 Passive, location-based activity capture. The installed PWA cannot do background
-geolocation. After cutover, the business phone app (`apps/android`, versionCode
-3 / 1.2.0) is the location source. Home Assistant Companion remains the rollback
+geolocation. After cutover, the business phone app
+([dovetails-phone](https://github.com/byesaw13/dovetails-phone) 1.2.0) is the
+location source. Home Assistant Companion remains the rollback
 path. Events are reduced into **stop / drive segments** that the owner labels
 into the activity ledger later. Segments are provisional and never touch
 `activity_entries` / profitability until labelled.
@@ -13,7 +14,7 @@ label-it timeline UI are tracked as later slices of TASK-024.
 ## Pipeline
 
 ```
-Dovetails Phone (`apps/android`, versionCode 3 / 1.2.0)
+Dovetails Phone (byesaw13/dovetails-phone 1.2.0)
   → POST /api/internal/phone/location  (phone-app key, not LOCATION_INTERNAL_KEY)
     → location_events (raw, append-only)
     → reducer → location_segments (stop/drive, provisional)

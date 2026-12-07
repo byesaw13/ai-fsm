@@ -1,5 +1,7 @@
 # TASK-260: Dovetails Phone — our own Android app for customer calls and texts
 
+The handset app now lives in [byesaw13/dovetails-phone](https://github.com/byesaw13/dovetails-phone). This repo keeps the server routes it posts to.
+
 Status:
 In Progress
 

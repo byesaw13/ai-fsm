@@ -4,6 +4,8 @@
 
 **Goal:** The business phone sends customer texts, calls, truck Bluetooth, and GPS itself, and Home Assistant stops being the location bridge.
 
+The phone client has since moved to [byesaw13/dovetails-phone](https://github.com/byesaw13/dovetails-phone). The server routes stayed in this repo. Paths below that say `apps/android` are the tree as it was when this plan was written.
+
 **Architecture:** Texts and calls already have a path (`apps/android` → `/api/internal/phone/*`). Truck connect, truck disconnect, and coordinate fixes use that same phone key and the location ingest that Home Assistant uses today (`POST /api/internal/location`). The server, not the phone, decides whether a location post is ignored, stored for comparison, or applied to the one open segment. Home Assistant location automations stay in the YAML and are switched off only at cutover, so rollback is turning them back on.
 
 **Tech Stack:** Kotlin on the existing app (`minSdk` 26, `targetSdk` 35), Next.js route handlers, the existing location reducer. No new database table. No activity-recognition library.

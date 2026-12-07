@@ -1,7 +1,8 @@
 # Dovetails Phone: setup and switch-over (TASK-260)
 
 Our own Android app on the business phone. It replaces the SMS Gateway app.
-Code: `apps/android`. Server: `apps/web/app/api/internal/phone/*`,
+Code: [byesaw13/dovetails-phone](https://github.com/byesaw13/dovetails-phone).
+Server: `apps/web/app/api/internal/phone/*`,
 `apps/web/lib/db/phone.ts`, `apps/web/lib/phone-app/ingest.ts`, migration 223.
 
 ## What it does
@@ -42,7 +43,7 @@ AI "is this business?" check, as with the gateway; personal ones are skipped.
    `PHONE_APP_KEY=$(openssl rand -hex 32)`. Leave `SMS_TRANSPORT=gateway` for
    now. Deploy (migration 223 runs).
 2. **APK.** On the phone, open
-   <https://github.com/byesaw13/ai-fsm/releases/download/phone-1.2.0/dovetails-phone-1.2.0.apk>
+   <https://github.com/byesaw13/dovetails-phone/releases/download/phone-1.2.0/dovetails-phone-1.2.0.apk>
    and allow "install unknown apps" for the browser. It is not on the Play
    Store: Google does not allow call log and SMS access for apps that are not
    the default dialer or texting app. Later versions replace that file at the
@@ -85,7 +86,7 @@ expire after 2 hours.
 
 ## Location
 
-After cutover the business phone app (`apps/android`, versionCode 3 / 1.2.0) is
+After cutover the business phone app ([dovetails-phone](https://github.com/byesaw13/dovetails-phone) 1.2.0) is
 the location source. Home Assistant Companion remains the rollback path.
 
 The phone posts only these kinds, to `POST /api/internal/phone/location` (the
@@ -163,10 +164,9 @@ keytool -genkeypair -v -keystore dovetails-phone.jks -alias dovetails-phone \
 base64 -w0 dovetails-phone.jks   # → secret DOVETAILS_PHONE_KEYSTORE_B64
 ```
 
-Add repository secrets `DOVETAILS_PHONE_KEYSTORE_B64` and
-`DOVETAILS_PHONE_KEYSTORE_PASSWORD`; the android workflow then also builds a
-signed release APK. Bump `versionCode` in `apps/android/app/build.gradle.kts`
-for every release.
+The signing secrets live on `byesaw13/dovetails-phone`, not in this repo.
+That repo's workflow builds the signed release APK. Bump `versionCode` in
+`app/build.gradle.kts` there for every release.
 
 ## Known limits
 
