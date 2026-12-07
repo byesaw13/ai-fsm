@@ -199,6 +199,18 @@ describe("locationEventDropReason — connect is allowed to start the workday", 
     ).toBe("no_active_workday");
   });
 
+  it("lets a disconnect close a drive that is still open after the miles are entered", () => {
+    expect(
+      locationEventDropReason({
+        enabled: true,
+        paused: false,
+        activeSession: false,
+        openDrive: true,
+        kind: "vehicle_disconnect",
+      }),
+    ).toBeNull();
+  });
+
   it("still honors tracking disabled and pause, including on connect", () => {
     expect(
       locationEventDropReason({

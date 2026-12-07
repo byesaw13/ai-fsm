@@ -141,7 +141,12 @@ export async function ingestLocationEvent(
 
   // Privacy gating (TASK-046): drop when tracking is off or paused. GPS still
   // needs an open workday session; vehicle_connect may start that session.
-  const gate = await queryOne<{ enabled: boolean; paused: boolean; active_session: boolean }>(
+  const gate = await queryOne<{
+    enabled: boolean;
+    paused: boolean;
+    active_session: boolean;
+    open_drive: boolean;
+  }>(
     `SELECT a.location_tracking_enabled AS enabled,
             (a.location_paused_until IS NOT NULL AND a.location_paused_until > now()) AS paused,
             EXISTS (
@@ -149,7 +154,13 @@ export async function ingestLocationEvent(
               WHERE vs.account_id = a.id
                 AND vs.session_date = ($2::timestamptz)::date
                 AND vs.ended_at IS NULL
-            ) AS active_session
+            ) AS active_session,
+            EXISTS (
+              SELECT 1 FROM location_segments s
+              WHERE s.account_id = a.id
+                AND s.ended_at IS NULL
+                AND s.kind = 'drive'
+            ) AS open_drive
      FROM accounts a WHERE a.id = $1`,
     [accountId, occurredAt],
   );
@@ -157,6 +168,7 @@ export async function ingestLocationEvent(
     enabled: gate?.enabled === true,
     paused: gate?.paused === true,
     activeSession: gate?.active_session === true,
+    openDrive: gate?.open_drive === true,
     kind: data.kind,
   });
   if (ignored) {

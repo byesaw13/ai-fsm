@@ -49,11 +49,16 @@ export function locationEventDropReason(input: {
   enabled: boolean;
   paused: boolean;
   activeSession: boolean;
+  /** A drive is still open. A disconnect may close it after the miles are entered. */
+  openDrive?: boolean;
   kind: string;
 }): "tracking_disabled" | "paused" | "no_active_workday" | null {
   if (!input.enabled) return "tracking_disabled";
   if (input.paused) return "paused";
-  if (!input.activeSession && !shouldStartCompanyDayOnEvent(input.kind)) return "no_active_workday";
+  if (!input.activeSession && !shouldStartCompanyDayOnEvent(input.kind)) {
+    if (input.kind === "vehicle_disconnect" && input.openDrive) return null;
+    return "no_active_workday";
+  }
   return null;
 }
 
