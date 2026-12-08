@@ -4,6 +4,7 @@ import { logger } from "../logger";
 import { ZodError } from "zod";
 import { ToolUserError, type Executor, type Session } from "./tools/types";
 import { tools } from "./tools";
+import { MCP_SCOPE } from "./oauth/config";
 
 /**
  * Run `fn` in a read-only, RLS-scoped transaction as `session`. Two guards back
@@ -70,6 +71,7 @@ export function createMcpServer(session: Session): McpServer {
         description: tool.description,
         inputSchema: tool.inputShape,
         annotations: tool.annotations,
+        _meta: { securitySchemes: [{ type: "oauth2", scopes: [MCP_SCOPE] }] },
       },
       async (args) => {
         try {
