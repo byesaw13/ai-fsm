@@ -1,147 +1,150 @@
-# MCP full access — design
+# Run Dovetails from Claude — full MCP access and AI management
 
-Date: 2026-12-08 · Owner: Nick · Status: draft for owner approval
+Date: 2026-12-08 (rev 2) · Owner: Nick · Status: draft for owner approval
 
 ## Intent
 
-Nick wants to **run the business from chat**. Claude (via the claude.ai
-"Dovetails FSM" connector) should be able to do anything the ai-fsm app can do:
-read, create, change, send, and adjust settings. Each write still waits for
-Nick's OK.
+Nick wants to **run the business from Claude chat** and get the **AI
+management team** from the Notion "Dovetails — Business Architecture" plan
+(CEO, CFO, COO, Chief of Staff and other brains that plan, keep him
+accountable, grade and coach him). That plan was never built: 125 planning
+revisions, 231 draft requirements, no implementation authorized. DovetailsOS
+was built beside it and ended up copying ai-fsm screens instead of being
+the brains.
 
-Approval lives **in Claude**, not in ai-fsm. Claude asks before running a
-write tool, and Nick sets each tool to *Always allow* or *Needs approval* in
-the connector's settings on claude.ai. ai-fsm does not build an approval queue.
+The new direction:
 
-## Today
+- **ai-fsm is the one system.** It holds every business record, and every
+  feature is reachable through its MCP connector.
+- **Claude is the brains.** Nick talks to Claude in chat, and the routine
+  management jobs run as Claude scheduled tasks. Both use the same brain
+  instructions, which are taken from the Notion brain specs.
+- **DovetailsOS is retired** once the Claude setup covers what Nick uses it
+  for.
 
-- `apps/web/lib/mcp/tools/index.ts` exposes 26 tools: 19 read (SQL in a
-  read-only, row-level-security-scoped session), 7 write (loopback calls to
-  `/api/v1` routes through `internal-api.ts` / `call-route.ts`, so each write
-  gets the route's validation, pricing and audit log), and 1 push tool
-  (`notify_owner`, DovetailsOS only).
-- `/api/v1` has 212 route files. Most business features have no tool yet:
-  invoices, payments, expenses, jobs, work orders, change orders, booking
-  requests, client and property edits, visit lifecycle, time clock and work
-  sessions, vehicles, travel, materials catalog, automations, attention items,
-  reports, and account settings.
-- `internal-api.ts` blocks every path matching `CUSTOMER_SEND_PATH`
-  (`/send|sms|email|portal|outbox/i`) and only allows GET/POST/PATCH.
-- Every write is annotated `DESTRUCTIVE` (`destructiveHint: true`).
+This follows the 2026-12-07 independent review's recommendation, "selective
+reconstruction around ai-fsm" (Notion page *Independent Architecture
+Reconciliation*, O-1 and O-2), but with Claude, not a separate service, as
+the management layer.
+
+## Verified 2026-12-08
+
+- Claude cloud scheduled tasks can attach the user's claude.ai connectors,
+  including **Dovetails-FSM**, Gmail, Calendar, Notion and Drive.
+- Their schedule is a cron in local time (`CRON_TZ=America/New_York`) with a
+  minimum interval of 1 hour. Each run is a fresh cloud session that starts with
+  no memory, can clone a git repository, and has **no person present to
+  approve a tool call**.
 
 ## Goals
 
 1. Every business feature in the app can be done through the connector.
-2. Each write is its own clearly named tool, so the approval prompt reads like
+2. Each write is its own clearly named tool, so an approval prompt reads like
    the action ("Send invoice INV-0042 to Sarah Lee, $1,240").
-3. Reads and writes are separate tools, so Nick can set every read to *Always
-   allow* and every write to *Needs approval*.
-4. Every write still goes through the existing `/api/v1` route: no new SQL
-   write paths, same validation, same audit log (with `client` = the calling
-   app).
+3. Reads and writes are separate tools. In claude.ai settings, reads are set
+   to *Always allow* and writes to *Needs approval*.
+4. **Risky actions need Nick's tap in ai-fsm, whoever asks:** customer sends,
+   pricing and price-book changes, and deletes. A chat prompt alone is not
+   enough for these. This meets the Notion rule TA-02 ("no prompt-only
+   security") for the actions that can do real harm.
+5. The Notion brains run on Claude: a CEO daily rhythm (6 AM plan, 6 PM
+   report-in, Friday grade), a CFO weekly review and a Chief of Staff monthly
+   audit, delivered to Nick's phone.
+6. Commitments and the score live in ai-fsm. Grades are **computed by code from
+   ai-fsm numbers**, never by a model. Claude explains and coaches.
+7. Every write goes through the existing `/api/v1` routes: same validation,
+   same audit log, with `client` = the calling app.
 
 ## Non-goals
 
-- No approval queue, pending-request store, or push-to-approve in ai-fsm.
-- No new business features. Tools wrap what the routes already do.
-- No change to DovetailsOS behaviour (see Constraints).
+- No new standalone management app or brain runtime. Claude is the runtime.
+- No new business features beyond what the brains need: the approval
+  requests, commitments create/list, and the scoreboard.
+- No unattended risky actions. Scheduled runs read, prepare drafts, record
+  commitments and notify. Anything risky they want done becomes an approval
+  request.
 
 ## Anti-goals (a failure even if it works)
 
 - Tools so vague or numerous that Claude picks the wrong one, or approval
   prompts Nick can't read at a glance.
-- Any customer-facing send that can happen without a visible, specific approval
-  prompt.
-- A tool that reaches past the route layer into the database for a write.
+- A customer send, pricing change or delete that happens without Nick
+  approving that exact action in ai-fsm.
+- A grade that is a model's opinion rather than a computed number.
+- A second copy of business records outside ai-fsm (the DovetailsOS problem
+  again).
 
-## Approaches
+## Approaches considered
+
+**Tool shape**
 
 | | Approach | Trade-off |
 |---|---|---|
-| A | One tool per route (~200) | Complete and mechanical, but Claude picks among near-duplicates badly and the settings page becomes 200 switches. |
-| **B** | **Tools shaped around tasks (~70–90), each calling existing routes** | **More design work per tool, but approval prompts read like the action, and reads and writes split cleanly. Chosen by Nick 2026-12-08.** |
-| C | One generic "call any route" tool | Fastest, but approvals show raw paths and JSON, there's no way to allow reads while gating writes, and Claude has to guess request shapes. |
+| A | One tool per route (~200) | Complete, but Claude picks among near-duplicates badly. |
+| **B** | **Task-shaped tools (~80 new), each calling existing routes** | **Readable approvals, clean read/write split. Chosen by Nick 2026-12-08.** |
+| C | One generic "call any route" tool | Fast, but approvals show raw JSON, and reads can't be allowed while writes are gated. |
 
-## Decisions
+**Approval**
 
-**Owner-decided**
-- Approach B.
-- Approval happens in Claude (chat prompt or per-tool connector setting).
-- Run the business from chat. This includes **sending to customers**, behind
-  approval, which reverses today's "connector never contacts customers" rule.
+| | Approach | Trade-off |
+|---|---|---|
+| 1 | Chat prompt only | Simplest. Breaks TA-02, and scheduled runs would have no gate at all. |
+| **2** | **Chat prompt for normal writes. Server-side approval in ai-fsm for customer sends, pricing and deletes** | **A second lock where harm is possible. Everyday edits stay quick. Recommended; Nick to confirm.** |
+| 3 | Server-side approval for every write | Safest. Every small edit waits for a tap, and it's the most to build. |
 
-**Builder's calls (marked for Nick to check)**
-- **Customer-send tools are a distinct kind.** A write-tool flag
-  `sendsToCustomer: true` replaces the blanket `CUSTOMER_SEND_PATH` ban. A
-  tool may call a send/sms/email path only if it carries the flag *and* that
-  path is in its `routes` list. Each such tool's description starts with
-  "SENDS TO THE CUSTOMER:", and its annotations add `openWorldHint: true`.
-- **DovetailsOS keeps exactly its current tools.** It runs on its own clock
-  with no chat approval, so the new write tools and every customer-send tool
-  are listed only to chat connector clients (`client !== "dovetails-os"`).
-  The existing `clients` filter used by push tools becomes an optional field on
-  every tool kind.
-- **All writes keep `destructiveHint: true`**, including harmless ones, so
-  claude.ai's default for each is "ask". Nick can loosen individual tools in
-  settings.
-- **New reads may call GET routes over loopback** instead of new SQL, where a
-  route already returns what's needed. `InternalMethod` grows to
-  GET/POST/PUT/PATCH/DELETE.
-- **Left out on purpose** (security plumbing or binary, not business
-  features): login, logout and sessions auth; portal auth; user passwords;
-  connected-apps revoke; Square credential PUT (the Square *test* and
-  payment-link actions are in); push subscribe; admin portal preview;
-  photo, receipt, audio, logo and document **uploads and downloads**;
-  CSV import of clients and expenses. The `/estimates/ai-*` assist routes are
-  also left out because Claude does that work itself and `draft_estimate`
-  already covers estimating.
-- **Deletes are included**, each as its own tool whose description says the
-  delete is permanent.
+**Management layer**
 
-## Tool inventory (target)
+| | Approach | Trade-off |
+|---|---|---|
+| **i** | **Claude chat project + skills + cloud scheduled tasks** | **No app to run. Same brain instructions in chat and on schedule. Depends on Claude's scheduling. Chosen 2026-12-08.** |
+| ii | Keep DovetailsOS as a stateless brain runtime | Own clock and control, but a second app to maintain, and it already drifted into duplicate screens. |
+| iii | Build the Notion greenfield system | Matches the plan on paper. Hasn't started after 125 revisions, and has no migration plan. |
 
-Existing tools stay as they are. Groupings use an `action` enum only where the
-actions are the same kind of small edit (e.g. invoice lines). "(send)" marks
-customer-send tools.
+## Design
 
-**Customers and properties:** `search_everything` (GET /search),
-`create_client`, `update_client`, `delete_client`, `text_client` (send),
-`create_property`, `update_property`, `manage_property_contact`
-(add/update/remove), `list_property_notes`.
+### 1. Connector tools (~80 new)
 
-**Requests and booking:** `list_booking_requests`, `get_booking_request`,
+The inventory is unchanged from rev 1 and grouped by area. Existing tools
+stay as they are. "(send)" marks customer-send tools, "(risky)" marks tools
+that go through server-side approval.
+
+**Customers and properties:** `search_everything`, `create_client`,
+`update_client`, `delete_client` (risky), `text_client` (send),
+`create_property`, `update_property`, `manage_property_contact`,
+`list_property_notes`.
+
+**Requests:** `list_booking_requests`, `get_booking_request`,
 `create_booking_request`, `update_booking_request`,
 `convert_booking_request`, `quick_book`.
 
-**Estimates:** `get_estimate`, `update_estimate` (notes, scope, terms),
-`change_estimate_status` (transition), `record_customer_decision` (respond),
-`send_estimate` (send), `create_job_from_estimate`, `set_estimate_travel`,
-`delete_estimate`.
+**Estimates:** `get_estimate`, `update_estimate`, `change_estimate_status`,
+`record_customer_decision`, `send_estimate` (send),
+`create_job_from_estimate`, `set_estimate_travel`, `delete_estimate`
+(risky).
 
-**Jobs, work orders and change orders:** `list_jobs`, `create_job`, `update_job`,
-`change_job_status` (transition and sub-status), `delete_job`,
-`manage_job_materials` (add/update/remove/build), `link_expenses_to_job`,
-`send_customer_report` (send), `list_work_orders`, `get_work_order`,
-`create_work_order`, `update_work_order`, `complete_work_order`,
-`split_work_order`, `delete_work_order`, `set_work_order_task_outcome`,
+**Jobs, work orders, change orders:** `list_jobs`, `create_job`,
+`update_job`, `change_job_status`, `delete_job` (risky),
+`manage_job_materials`, `link_expenses_to_job`, `send_customer_report`
+(send), `list_work_orders`, `get_work_order`, `create_work_order`,
+`update_work_order`, `complete_work_order`, `split_work_order`,
+`delete_work_order` (risky), `set_work_order_task_outcome`,
 `list_change_orders`, `create_change_order`, `update_change_order`.
 
-**Visits:** `update_visit` (reschedule, assign, notes), `change_visit_status`
-(transition and sub-status), `confirm_visit_and_notify` (send),
-`send_on_my_way` (send), `book_visits_bulk`, `save_visit_assessment`,
-`update_visit_tasks`, `manage_visit_parts`, `close_out_visit`,
-`delete_visit`.
+**Visits:** `update_visit`, `change_visit_status`,
+`confirm_visit_and_notify` (send), `send_on_my_way` (send),
+`book_visits_bulk`, `save_visit_assessment`, `update_visit_tasks`,
+`manage_visit_parts`, `close_out_visit`, `delete_visit` (risky).
 
-**Invoices and payments:** `list_invoices` (all statuses), `create_invoice`,
+**Invoices and payments:** `list_invoices`, `create_invoice`,
 `create_deposit_invoice`, `create_progress_invoice`, `update_invoice`,
-`manage_invoice_lines` (add/update/remove), `add_labor_from_time`,
+`manage_invoice_lines`, `add_labor_from_time`,
 `add_materials_from_expenses`, `link_expenses_to_invoice`,
-`set_invoice_labor_rate`, `change_invoice_status` (transition, incl. void),
-`send_invoice` (send), `create_square_payment_link`, `delete_invoice`,
-`record_payment`, `delete_payment`.
+`set_invoice_labor_rate`, `change_invoice_status`, `send_invoice` (send),
+`create_square_payment_link`, `delete_invoice` (risky), `record_payment`,
+`delete_payment` (risky).
 
 **Expenses:** `list_expenses`, `get_expense`, `create_expense`,
-`update_expense`, `set_expense_lines`, `delete_expense`.
+`update_expense`, `set_expense_lines`, `delete_expense` (risky).
 
 **Time and the day:** `get_clock_status`, `clock_in`, `clock_out`,
 `correct_time_entry`, `void_time_entry`, `list_work_sessions`,
@@ -154,71 +157,161 @@ customer-send tools.
 `get_travel_settings`, `update_travel_settings`, `update_travel_rates`.
 
 **Catalog and pricing:** `create_material`, `update_material`,
-`delete_material`, `list_production_rates`, `update_production_rate`,
-`list_scope_templates` (existing price-book and pricing tools stay).
+`delete_material` (risky), `list_production_rates`,
+`update_production_rate` (risky), `list_scope_templates`. The existing
+`update_pricing_setting` and `update_price_book_item` **become risky**.
 
 **Office:** `get_attention_summary`, `list_attention_events`,
 `mark_attention_read`, `resolve_action_item`, `list_automations`,
 `create_automation`, `update_automation`, `run_automation`,
 `get_mileage_report`, `get_month_end_report`, `list_assets`,
-`create_asset`, `update_asset`, `delete_asset`, `manage_vault_item`,
-`manage_map_note`.
+`create_asset`, `update_asset`, `delete_asset` (risky),
+`manage_vault_item`, `manage_map_note`.
 
 **Settings:** `get_account_settings`, `update_account_settings`,
 `update_location_settings`, `test_square_connection`, `list_users`,
-`add_user`, `update_user`, `remove_user`.
+`add_user`, `update_user`, `remove_user` (risky).
 
-The builder may merge, split or rename tools when wrapping a route shows a
-better fit, while keeping goals 2 and 3.
+**For the brains (new):** `create_commitment`, `list_commitments` (both on
+ai-fsm `action_items`; a create route is new), `get_scoreboard`, and
+`notify_owner` opened to chat and scheduled Claude clients.
+
+**Left out on purpose:** login, session and portal auth, user passwords,
+connected-apps revoke, Square credentials, push subscribe, admin portal
+preview, binary uploads and downloads (photos, receipts, audio, logo,
+documents), CSV imports, and the `/estimates/ai-*` assist routes. Claude
+does that thinking itself, and `draft_estimate` covers estimating.
+
+### 2. Server-side approval for risky actions
+
+- A risky tool doesn't act. It stores an **approval request** in ai-fsm:
+  the tool, its exact input, the record's current `updated_at` or revision,
+  the calling client, and a plain-language summary ("Send invoice INV-0042
+  to Sarah Lee, sarah@…, $1,240.00"). Then it pushes that summary to
+  Nick's phone and returns `{status: "awaiting_approval", approval_id}`.
+- Nick opens the request in ai-fsm (an approvals list with Approve and
+  Decline). On Approve, ai-fsm runs the stored call through the same
+  `/api/v1` route, as long as the record hasn't changed since; otherwise
+  it refuses and says why. Requests expire after 72 hours.
+- A read tool `get_approval_status` lets chat or a later run see the outcome.
+- This replaces the blanket `CUSTOMER_SEND_PATH` ban. A send, sms or email
+  path is callable only by the approval executor, never by a tool directly.
+- In chat, Claude still asks first (the claude.ai prompt). The ai-fsm tap is
+  the second lock. Scheduled runs can only file requests.
+
+### 3. Brains on Claude
+
+- **Brain instructions in one place:** a new private repo,
+  `dovetails-brains`. It holds the charter, one instruction file per brain
+  (CEO, CFO, COO, Chief of Staff; Estimating already lives in ai-fsm), and
+  a skill per routine (morning plan, evening report-in, Friday grade,
+  weekly cash review, monthly audit). Content is taken from the Notion brain
+  specs, and only owner-approved policy is used.
+- **Chat:** a claude.ai project "Dovetails HQ" with those instructions and
+  skills, plus the Dovetails-FSM, Gmail, Calendar and Notion connectors.
+  Nick works here all day.
+- **Scheduled runs:** Claude cloud scheduled tasks that clone
+  `dovetails-brains`, attach Dovetails-FSM (plus Gmail/Calendar where
+  needed), run one skill, and deliver through `notify_owner`. Full write-ups
+  go to an ai-fsm note or a Notion page.
+
+| Run | When (America/New_York) | Does |
+|---|---|---|
+| CEO morning plan | 6:00 daily | Reads the day's visits, waiting customers, open commitments, cash due. Pushes the plan. |
+| CEO report-in | 18:00 daily | Compares the day against the plan, records new commitments, pushes the misses. |
+| CEO Friday grade | Fri 17:00 | Reads `get_scoreboard`, pushes the grade and one lesson. |
+| CFO weekly | Mon 7:00 | Unpaid invoices, payments, expenses, pipeline against target. |
+| Chief of Staff monthly | 1st, 8:00 | Stale estimates, unkept commitments, drift between policy and practice. |
+
+- **Scheduled-run permissions:** reads, `create_commitment`,
+  `notify_owner`, draft-only writes (`create_draft_estimate`), and risky
+  tools (which only file approval requests). No other writes are listed in
+  their prompts. The connector doesn't yet tell a scheduled run apart from
+  chat, so this is enforced by the prompt for now, and by ai-fsm for every
+  risky action.
+- **Scoreboard:** `get_scoreboard(period)` computes the measures in code from
+  ai-fsm data: callback rate (Notion approved target 90%), booked workload in
+  weeks (approved 4-week minimum, 6-week target), revenue against target,
+  estimates sent and won, unpaid balance, commitments kept. A measure whose
+  target isn't approved yet (e.g. the CFO weekly revenue target) shows its
+  number with no target. It is never guessed.
+
+### 4. Retiring DovetailsOS
+
+Run the Claude brains alongside DovetailsOS for two weeks. When Nick confirms
+he no longer opens it: take a final `pg_dump`, stop its containers, remove
+its tunnel route, and archive the repo. Until then DovetailsOS keeps exactly
+its current 27 tools. New tools are listed only to non-DovetailsOS clients
+through a `clients` filter that applies to every tool kind. The planned
+DovetailsOS chat-invoice work is dropped.
 
 ## Phases (each its own PR and deploy)
 
-1. **Money, plus the plumbing.** Invoices, payments, expenses. The
-   `sendsToCustomer` mechanism, per-tool `clients`, the wider
-   `InternalMethod`. This unblocks chat invoicing (the open DovetailsOS TODO
-   needs a draft-invoice write).
-2. **Customers, requests, estimates, jobs, work orders, change orders.**
-3. **Field:** visits, time clock, work sessions, activities, day review,
-   vehicles, travel.
-4. **Catalog, office and settings.**
+0. **Decide and record (no code).** Nick approves this doc. The decisions
+   go into the Notion Decision Log: O-1 build on ai-fsm, O-2 DovetailsOS
+   retired with Claude as the management layer, O-5 risky connector writes
+   need server-side approval.
+1. **Safety plumbing and money.** Approval requests and the approvals screen,
+   per-tool `clients`, wider `InternalMethod`. Existing pricing tools move
+   behind approval. Invoices, payments and expenses tools. `notify_owner`,
+   `create_commitment` and `list_commitments` opened to Claude.
+2. **Brains v1.** `dovetails-brains` repo, the Dovetails HQ project, the CEO
+   morning plan and report-in as scheduled tasks. DovetailsOS keeps running in
+   parallel.
+3. **Customers, requests, estimates, jobs, work orders, change orders.**
+   Then `get_scoreboard`, the Friday grade and the CFO weekly run.
+4. **Field:** visits, time, sessions, vehicles, travel. Then the Chief of
+   Staff monthly run.
+5. **Catalog, office, settings.** Retire DovetailsOS.
 
-After each deploy, Nick refreshes the connector in claude.ai and sets the new
-tools' permissions (reads *Always allow*, writes *Needs approval*).
+After each connector deploy, Nick refreshes the connector in claude.ai and
+sets the new tools' permissions.
 
 ## Testing
 
-- Extend `write-tools.integration.test.ts`: each new write tool calls only its
-  declared routes, and the route really exists under `app/api/v1`.
-- Replace the "no write tool reaches a customer" test with: a send, sms or
-  email path is reachable **only** from tools flagged `sendsToCustomer`, and
-  those tools are never listed to `dovetails-os`.
-- A listing test: the `dovetails-os` client sees exactly today's 27 tools.
-- Every write tool's annotations include `destructiveHint: true`. Reads keep
-  `readOnlyHint: true`.
-- After each deploy, a live check from claude.ai: one read, one approved write,
-  one refused or declined write.
+- Each write tool calls only its declared routes, and each route exists under
+  `app/api/v1`.
+- Risky tools never call their route directly. Each one creates an approval
+  request, and executing it is tested for approve, decline, expired and
+  stale-revision cases. A send, sms or email path is reachable only from the
+  approval executor.
+- The `dovetails-os` client sees exactly today's 27 tools.
+- Writes carry `destructiveHint: true`, reads `readOnlyHint: true`.
+- `get_scoreboard` gets fixture tests with known numbers.
+- Live checks after each deploy: from chat, one read, one normal write, one
+  risky write that waits for a tap. From a scheduled task run on demand: the
+  morning plan arrives on the phone.
 
 ## Repo rules this touches
 
-- Reversing "the connector never contacts customers" is a scope change, so the
-  first PR updates `docs/canonical/ARCHITECTURE.md` (MCP section) to match.
-- Each phase's backlog task cites a `ROADMAP.md` phase, and the same change
-  updates `docs/working/system-map.md`.
+- This is a scope change (customer sends via connector, approvals, brains),
+  so phase 1 updates `docs/canonical/ARCHITECTURE.md`. That also fixes its
+  stale "MCP in progress" text (review F-09).
+- Each phase's backlog task cites a `ROADMAP.md` phase and updates
+  `docs/working/system-map.md`.
 
 ## Left to the builder
 
-Exact input schemas (mirror each route's zod body), return shapes (compact,
-with IDs and `updated_at` where later writes need them, and money via
-`money()`), file layout under `tools/` (one file per tool, grouped in
-folders by area), and whether a given read uses SQL or a GET route.
+Exact input schemas (mirror each route's zod body), compact return shapes
+(IDs, `updated_at`, `money()`), file layout under `tools/`, SQL versus GET
+route for reads, the approvals screen layout (follow
+`docs/working/ux-implementation-direction.md`), and how a scheduled run's
+client name appears (record it in the audit log).
+
+## Open for Nick
+
+1. Approval option 2 (server-side tap only for sends, pricing and deletes):
+   confirm, or pick 1 or 3.
+2. Brain policy comes from Notion specs that are still drafts. Which brain
+   rules count as approved for v1 (e.g. callback 90%, workload 4–6 weeks)
+   gets confirmed when the `dovetails-brains` content is written in phase 2.
 
 ## Risks
 
-- **Tool count.** About 100 tools in one connector. If claude.ai's tool
-  choice or listing degrades, merge more actions under `action` enums. Check
-  after phase 1.
-- **Routes built for the UI** may expect browser-only fields or multipart
-  bodies. The builder skips or adapts those and notes it in the PR.
-- **Customer sends from chat are real.** Approval prompts must show who and
-  what before sending. The tool descriptions ask Claude to state the recipient
-  and amount when it asks.
+- **Tool count (~110).** If Claude's tool choice degrades, merge actions under
+  `action` enums. Check after phase 1.
+- **Scheduled runs depend on Claude's cloud scheduling and its plan limits.**
+  If a run doesn't fire, the morning push doesn't come. The report-in checks
+  that the morning plan ran.
+- **UI-shaped routes** may expect browser fields or multipart bodies. The
+  builder adapts or skips them and notes it in the PR.
