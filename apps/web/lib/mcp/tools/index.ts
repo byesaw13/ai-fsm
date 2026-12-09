@@ -64,6 +64,11 @@ export const writeTools: WriteToolModule[] = [
 /** Push tools: reach owner users only (never a customer); DovetailsOS only. */
 export const pushTools: PushToolModule[] = [notifyOwner];
 
+/** The write tool with this name, if any (the approval executor resolves by name). */
+export function findWriteTool(name: string): WriteToolModule | undefined {
+  return writeTools.find((t) => t.name === name);
+}
+
 /** Every tool exposed by the server, in a stable order. */
 export const tools: AnyToolModule[] = [...readTools, ...writeTools, ...pushTools];
 

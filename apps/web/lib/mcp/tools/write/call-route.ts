@@ -6,6 +6,6 @@ export function callRoute(ctx: Session, method: InternalMethod, path: string, bo
   if (!ctx.client) throw new Error("MCP session is missing its caller name");
   return callInternalApi(ctx.client, method, path, body, {
     traceId: ctx.traceId, accountId: ctx.accountId,
-    allowCustomerSend: opts?.allowCustomerSend,
+    allowCustomerSend: opts?.allowCustomerSend ?? ctx.allowCustomerSend,
   });
 }

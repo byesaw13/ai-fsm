@@ -13,8 +13,12 @@ export interface ApprovalSummary {
   entity_id: string | null;
 }
 
-/** The resolved owner/admin identity a tool runs as. */
-export type Session = AuthSession;
+/**
+ * The resolved owner/admin identity a tool runs as. `allowCustomerSend` is set
+ * only by the approval executor (lib/approvals/execute.ts), and only for an
+ * approved `customer_send` request; callRoute passes it to the loopback call.
+ */
+export type Session = AuthSession & { allowCustomerSend?: boolean };
 
 /**
  * Minimal query surface a tool needs. Backed in production by the
