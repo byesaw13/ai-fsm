@@ -1182,6 +1182,69 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       expect((await admin.query("SELECT 1 FROM invoices WHERE id = $1", [inv.nobody])).rowCount).toBe(0);
     });
 
+    it("change_invoice_status refuses a move that would start automatic payment reminders", async () => {
+      const created = await call("create_invoice", {
+        client_id: fx.sarah, due_date: "2026-11-01T12:00:00Z", line_items: [line("Past-due work", 30000)],
+      });
+      expect(created.isError).toBe(false);
+      const id = created.body.invoice.id;
+      for (const status of ["sent", "overdue"]) {
+        const r = await call("change_invoice_status", { invoice_id: id, status });
+        expect(r.isError).toBe(true);
+        expect(r.body.error).toBe(
+          `Marking it ${status} would start automatic payment reminders to Sarah Lee. Use send_invoice (needs the owner's approval) or change it in Dovetails.`,
+        );
+      }
+      expect((await invoiceRow(id)).status).toBe("draft");
+      expect(internalCalls.filter((c) => c.path === `/api/v1/invoices/${id}/transition`)).toEqual([]);
+    });
+
+    const sendRefused = async (approvalId: string, invoiceId: string) => {
+      const out = await call("approve_request", { approval_id: approvalId, code: codeFor(approvalId) });
+      expect(out.isError).toBe(true);
+      expect(out.body.error).toBe("It changed since the request; ask again");
+      expect(internalCalls.filter((c) => c.path === `/api/v1/invoices/${invoiceId}/send`)).toEqual([]);
+      expect((await invoiceRow(invoiceId)).status).toBe("draft");
+    };
+
+    it("a send request whose recipient changed since is refused at approval", async () => {
+      const ken = await one(
+        "INSERT INTO clients (account_id, name, email) VALUES ($1, 'Ken Kay', 'ken@a.example.test') RETURNING id",
+        [accountA],
+      );
+      const created = await call("create_invoice", { client_id: ken, line_items: [line("Shelves", 50000)] });
+      const id = created.body.invoice.id;
+      const r = await call("send_invoice", { invoice_id: id });
+      expect(r.isError).toBe(false);
+      await admin.query("UPDATE clients SET email = 'ken@b.example.test' WHERE id = $1", [ken]);
+      await sendRefused(r.body.approval_id, id);
+    });
+
+    it("a send request whose invoice was edited since is refused at approval", async () => {
+      const created = await call("create_invoice", { client_id: fx.sarah, line_items: [line("Trim", 40000)] });
+      const id = created.body.invoice.id;
+      const r = await call("send_invoice", { invoice_id: id });
+      expect(r.isError).toBe(false);
+      await admin.query("UPDATE invoices SET updated_at = now() + interval '1 second' WHERE id = $1", [id]);
+      await sendRefused(r.body.approval_id, id);
+    });
+
+    it("send_invoice shows the service-minimum total the send will bill", async () => {
+      const { rows } = await admin.query(
+        "SELECT minimum_service_fee_cents FROM business_pricing_settings WHERE account_id = $1",
+        [accountA],
+      );
+      const min = Number(rows[0].minimum_service_fee_cents);
+      expect(min).toBeGreaterThan(10000);
+      const created = await call("create_invoice", { client_id: fx.sarah, line_items: [line("Small fix", 10000)] });
+      const r = await call("send_invoice", { invoice_id: created.body.invoice.id });
+      expect(r.isError).toBe(false);
+      const filed = (await admin.query("SELECT summary_body FROM approval_requests WHERE id = $1", [r.body.approval_id])).rows[0];
+      const floored = (min / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
+      expect(filed.summary_body).toBe(`To Sarah Lee (sarah@example.test) · ${floored} (incl. service minimum)`);
+      expect((await invoiceRow(created.body.invoice.id)).total_cents).toBe(10000);
+    });
+
     it("dovetails-os still sees exactly its 27 tools; claude sees the invoice tools", async () => {
       const dos = await listToolNames("dovetails-os");
       expect(dos).toHaveLength(27);
