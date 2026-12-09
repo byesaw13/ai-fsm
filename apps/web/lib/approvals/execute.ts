@@ -5,7 +5,9 @@
  * so concurrent approvals (notification + screen + chat code) run the tool at
  * most once. The tool runs after that commit, outside any transaction (it calls
  * /api/v1 over loopback); its outcome is recorded in a second short transaction
- * and pushed to the owners after commit.
+ * and pushed to the owners. If that outcome write fails, the push still goes
+ * out from what is known in memory and the caller gets a row built from the
+ * decision and outcome, never an error: the tool may already have acted.
  */
 import { randomUUID } from "node:crypto";
 import { withDbSession } from "../db";
@@ -25,6 +27,21 @@ const MAX_CODE_ATTEMPTS = 5;
 const TOO_MANY = "Too many wrong codes; approve it in Dovetails";
 const CHANGED = "It changed since the request; ask again";
 const TITLE_MAX = 80;
+
+/** An error's class and SQLSTATE only: its message may quote row values. */
+function errorKind(err: unknown): string {
+  if (!(err instanceof Error)) return "unknown";
+  const code = (err as { code?: unknown }).code;
+  return typeof code === "string" ? `${err.name}/${code}` : err.name;
+}
+
+/** Push to the owners when wrong chat codes lock a request, so the attempts are never silent. */
+export function lockedPush(title: string): { title: string; body: string } {
+  return {
+    title: "Approval locked",
+    body: `Too many wrong codes for "${title}". Approve or deny it in Dovetails.`,
+  };
+}
 
 interface LockedRow {
   status: string;
@@ -95,7 +112,10 @@ export async function approveAndExecute(
     }
   }
 
-  const decision = await withDbSession(session, async (db): Promise<{ reject: string } | { row: LockedRow }> => {
+  type Decision =
+    | { reject: string; locked?: { title: string; owners: string[] } }
+    | { row: LockedRow; decided: ApprovalRow; owners: string[] };
+  const decision = await withDbSession(session, async (db): Promise<Decision> => {
     const { rows } = await db.query<LockedRow & Record<string, unknown>>(
       `SELECT status, tool_name, input, risk, revision, code_hash, failed_code_attempts,
               expires_at <= now() AS expired, account_id, requested_by_client, summary_title, summary_body
@@ -139,8 +159,9 @@ export async function approveAndExecute(
           WHERE id = $1`,
         [id, attempts, lock],
       );
-      if (lock) await audit({ status: "locked", failed_code_attempts: attempts });
-      return { reject: lock ? TOO_MANY : "Wrong code" };
+      if (!lock) return { reject: "Wrong code" };
+      await audit({ status: "locked", failed_code_attempts: attempts });
+      return { reject: TOO_MANY, locked: { title: row.summary_title, owners: await ownerIds(db, session.accountId) } };
     }
 
     // 4. The record must not have changed since the request.
@@ -164,18 +185,28 @@ export async function approveAndExecute(
       return { reject: failure };
     }
 
-    await db.query(
+    const approved = await db.query<ApprovalRow & Record<string, unknown>>(
       `UPDATE approval_requests
           SET status = 'approved', decided_by = $2, decided_via = $3, decided_at = now()
-        WHERE id = $1`,
+        WHERE id = $1
+        RETURNING ${ROW_COLUMNS}`,
       [id, session.userId, via],
     );
     await audit({ status: "approved", decided_via: via });
-    return { row };
+    return { row, decided: approved.rows[0], owners: await ownerIds(db, session.accountId) };
   });
 
-  if ("reject" in decision) throw new ToolUserError(decision.reject);
-  const row = decision.row;
+  if ("reject" in decision) {
+    if (decision.locked) {
+      await sendPushToUsers(session.accountId, decision.locked.owners, {
+        ...lockedPush(decision.locked.title),
+        url: "/app/approvals/" + id,
+        tag: "approval-" + id,
+      });
+    }
+    throw new ToolUserError(decision.reject);
+  }
+  const { row, owners } = decision;
 
   // Run the tool outside the transaction. Only an approved customer_send may
   // reach a customer-send route.
@@ -193,27 +224,41 @@ export async function approveAndExecute(
     }
   }
 
-  const { final, owners } = await withDbSession(session, async (db) => {
-    const { rows } = await db.query<ApprovalRow & Record<string, unknown>>(
-      error === null
-        ? `UPDATE approval_requests SET result = $2 WHERE id = $1 RETURNING ${ROW_COLUMNS}`
-        : `UPDATE approval_requests SET status = 'failed', error = $2 WHERE id = $1 RETURNING ${ROW_COLUMNS}`,
-      [id, error === null ? JSON.stringify(result ?? null) : error],
+  // What we know without the outcome write: the decided row plus the outcome.
+  let final: ApprovalRow =
+    error === null
+      ? { ...decision.decided, result: result ?? null }
+      : { ...decision.decided, status: "failed", error };
+  try {
+    final = await withDbSession(session, async (db) => {
+      const { rows } = await db.query<ApprovalRow & Record<string, unknown>>(
+        error === null
+          ? `UPDATE approval_requests SET result = $2 WHERE id = $1 RETURNING ${ROW_COLUMNS}`
+          : `UPDATE approval_requests SET status = 'failed', error = $2 WHERE id = $1 RETURNING ${ROW_COLUMNS}`,
+        [id, error === null ? JSON.stringify(result ?? null) : error],
+      );
+      if (error !== null) {
+        await appendAuditLog(db, {
+          account_id: session.accountId,
+          entity_type: "approval_request",
+          entity_id: id,
+          action: "update",
+          actor_id: session.userId,
+          trace_id: runCtx.traceId,
+          old_value: { status: "approved" },
+          new_value: { status: "failed", error },
+        });
+      }
+      return rows[0];
+    });
+  } catch (err) {
+    // The tool already ran (an invoice may be sent): never report "failed" for
+    // a bookkeeping error. Log ids only, never the input.
+    console.error(
+      `approval outcome write failed: approvalId=${id} tool=${row.tool_name} traceId=${runCtx.traceId} ` +
+        `succeeded=${error === null ? "yes" : "no"} error=${errorKind(err)}`,
     );
-    if (error !== null) {
-      await appendAuditLog(db, {
-        account_id: session.accountId,
-        entity_type: "approval_request",
-        entity_id: id,
-        action: "update",
-        actor_id: session.userId,
-        trace_id: runCtx.traceId,
-        old_value: { status: "approved" },
-        new_value: { status: "failed", error },
-      });
-    }
-    return { final: rows[0], owners: await ownerIds(db, session.accountId) };
-  });
+  }
 
   await sendPushToUsers(session.accountId, owners, {
     ...outcomePush(row.summary_title, row.summary_body, error),

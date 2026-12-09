@@ -26,9 +26,32 @@ const fake = vi.hoisted(() => ({
   revision: "rev-1" as string | null,
   summarizeError: null as Error | null,
   runError: null as Error | null,
+  failOutcome: false,
   runs: [] as Array<{ tool: string; ctx: any; input: unknown }>,
   tools: {} as Record<string, unknown>,
 }));
+// fake.failOutcome makes the post-run outcome write (result / failed status) throw.
+const OUTCOME_WRITE = /^UPDATE approval_requests SET (result = \$2|status = 'failed', error = \$2) WHERE id = \$1 RETURNING/;
+vi.mock("../../db", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../db")>();
+  return {
+    ...real,
+    withDbSession: (session: any, fn: (db: any) => Promise<unknown>) =>
+      real.withDbSession(session, (db) =>
+        fn(new Proxy(db, {
+          get(target, prop, receiver) {
+            if (prop !== "query") return Reflect.get(target, prop, receiver);
+            return (sql: unknown, ...rest: unknown[]) => {
+              if (fake.failOutcome && typeof sql === "string" && OUTCOME_WRITE.test(sql.trim())) {
+                return Promise.reject(new Error("injected outcome write failure"));
+              }
+              return (target.query as any)(sql, ...rest);
+            };
+          },
+        })),
+      ),
+  };
+});
 vi.mock("../../mcp/tools", () => ({
   findWriteTool: (name: string) => fake.tools[name],
 }));
@@ -99,12 +122,15 @@ describe.skipIf(!enabled)("approval library (ai_fsm_web role)", () => {
     }
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    // Each test starts under the filing caps (10 open, 20 per hour).
+    await admin.query("DELETE FROM approval_requests WHERE account_id = $1", [account]);
     pushed.calls.length = 0;
     fake.runs.length = 0;
     fake.revision = "rev-1";
     fake.summarizeError = null;
     fake.runError = null;
+    fake.failOutcome = false;
   });
 
   afterAll(async () => {
@@ -202,9 +228,21 @@ describe.skipIf(!enabled)("approval library (ai_fsm_web role)", () => {
     for (let i = 0; i < 4; i++) {
       await expect(approveAndExecute(approver(), id, "chat_code", wrong)).rejects.toThrow(/^Wrong code$/);
     }
+    // Wrong codes before the lock push nothing.
+    expect(pushed.calls).toHaveLength(1);
     await expect(approveAndExecute(approver(), id, "chat_code", wrong)).rejects.toThrow("Too many wrong codes; approve it in Dovetails");
     const { rows } = await admin.query("SELECT status, failed_code_attempts FROM approval_requests WHERE id = $1", [id]);
     expect(rows[0]).toEqual({ status: "locked", failed_code_attempts: 5 });
+    // The lock is not silent: owners get an "Approval locked" push naming the request.
+    expect(pushed.calls).toHaveLength(2);
+    expect([...pushed.calls[1].userIds].sort()).toEqual([owner, owner2].sort());
+    expect(pushed.calls[1].input).toMatchObject({
+      title: "Approval locked",
+      url: `/app/approvals/${id}`,
+      tag: `approval-${id}`,
+    });
+    expect(pushed.calls[1].input.body).toContain("Send estimate to Pat");
+    expect(pushed.calls[1].input).not.toHaveProperty("approvalId");
     // The right code no longer works through chat once locked.
     await expect(approveAndExecute(approver(), id, "chat_code", code)).rejects.toThrow("Too many wrong codes; approve it in Dovetails");
     expect(fake.runs).toHaveLength(0);
@@ -295,6 +333,84 @@ describe.skipIf(!enabled)("approval library (ai_fsm_web role)", () => {
     await expect(approveAndExecute(approver(), id, "chat_code", code)).rejects.toThrow("This request is already denied");
     expect(fake.runs).toHaveLength(0);
     await expect(denyApproval(approver(), id, "screen")).rejects.toThrow("This request is already denied");
+  });
+
+  it("the outcome write fails after a successful run → no throw, Done push, row built from decision + result", async () => {
+    const { id } = await file();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      fake.failOutcome = true;
+      const row = await approveAndExecute(approver(), id, "screen");
+      expect(fake.runs).toHaveLength(1);
+      expect(row).toMatchObject({
+        id, status: "approved", decided_via: "screen", tool_name: "fake_send",
+        summary_title: "Send estimate to Pat", error: null, result: { ok: true, input: { who: "Pat" } },
+      });
+      expect(row).not.toHaveProperty("code_hash");
+      expect(pushed.calls.at(-1)!.input.title).toBe("Done: Send estimate to Pat");
+      const logged = errors.mock.calls.map((c) => c.map(String).join(" ")).join("\n");
+      expect(logged).toContain(id);
+      expect(logged).toContain("fake_send");
+      expect(logged).toMatch(/succeeded[=: ]+yes/);
+      expect(logged).not.toContain("Pat");
+    } finally {
+      errors.mockRestore();
+    }
+    // The decision itself was committed: the row stays approved, with no result.
+    const { rows } = await admin.query("SELECT status, result FROM approval_requests WHERE id = $1", [id]);
+    expect(rows[0]).toEqual({ status: "approved", result: null });
+  });
+
+  it("the outcome write fails after a failed run → no throw, Couldn't push, failed row returned", async () => {
+    const { id } = await file();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      fake.failOutcome = true;
+      fake.runError = new ToolUserError("No email on file");
+      const row = await approveAndExecute(approver(), id, "screen");
+      expect(row).toMatchObject({ id, status: "failed", error: "No email on file", result: null });
+      expect(pushed.calls.at(-1)!.input.title).toMatch(/^Couldn't send estimate to Pat/);
+      expect(errors.mock.calls.map((c) => c.map(String).join(" ")).join("\n")).toMatch(/succeeded[=: ]+no/);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it("refuses an 11th open request; denied and expired ones do not count; locked ones do", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 10; i++) ids.push((await file()).id);
+    const pushesBefore = pushed.calls.length;
+    const count = async () =>
+      (await admin.query("SELECT count(*)::int AS n FROM approval_requests WHERE account_id = $1", [account])).rows[0].n;
+    await expect(createApprovalRequest(requester(), sendTool, { who: "Pat" })).rejects.toThrow(
+      new ToolUserError("Too many approval requests are waiting. Approve or deny the open ones in Dovetails first."),
+    );
+    expect(await count()).toBe(10);
+    expect(pushed.calls.length).toBe(pushesBefore);
+    // A locked request is still open.
+    await admin.query("UPDATE approval_requests SET status = 'locked' WHERE id = $1", [ids[0]]);
+    await expect(createApprovalRequest(requester(), sendTool, { who: "Pat" })).rejects.toThrow(/Too many approval requests are waiting/);
+    // Denying one frees a slot; an expired (lazily, still 'pending') one does not count either.
+    await denyApproval(approver(), ids[1], "screen");
+    await file();
+    await admin.query("UPDATE approval_requests SET expires_at = now() - interval '1 second' WHERE id = $1", [ids[2]]);
+    await file();
+    expect(await count()).toBe(12);
+  });
+
+  it("refuses a 21st request filed within the hour, then allows it once they age out", async () => {
+    for (let i = 0; i < 20; i++) {
+      const { id } = await file();
+      await denyApproval(approver(), id, "screen");
+    }
+    await expect(createApprovalRequest(requester(), sendTool, { who: "Pat" })).rejects.toThrow(
+      new ToolUserError("Too many approval requests in the last hour. Try again later."),
+    );
+    await admin.query(
+      "UPDATE approval_requests SET created_at = now() - interval '61 minutes' WHERE account_id = $1",
+      [account],
+    );
+    await file();
   });
 
   it("refuses a non-owner and another account's session", async () => {

@@ -64,6 +64,12 @@ export async function ownerIds(db: PoolClient, accountId: string): Promise<strin
 
 const PUSH_BODY_MAX = 180;
 
+/** Filing caps per account, so a runaway caller cannot flood pushes or multiply code guesses. */
+export const MAX_OPEN_REQUESTS = 10;
+export const MAX_REQUESTS_PER_HOUR = 20;
+export const TOO_MANY_OPEN = "Too many approval requests are waiting. Approve or deny the open ones in Dovetails first.";
+export const TOO_MANY_PER_HOUR = "Too many approval requests in the last hour. Try again later.";
+
 /** "<body> · <client> · Code 123456", the body shortened so the code always fits in 180 chars. */
 export function approvalPushBody(body: string, client: string, code: string): string {
   const suffix = " · " + client + " · Code " + code;
@@ -75,8 +81,10 @@ export function approvalPushBody(body: string, client: string, code: string): st
 
 /**
  * File an approval request for a risky tool call. `summarize` errors
- * (ToolUserError) propagate and nothing is stored. Owners get a push with the
- * one-time code after commit.
+ * (ToolUserError) propagate and nothing is stored. Refused (ToolUserError) when
+ * the account already has MAX_OPEN_REQUESTS open (pending or locked, not
+ * expired) or filed MAX_REQUESTS_PER_HOUR in the last hour. Owners get a push
+ * with the one-time code after commit.
  */
 export async function createApprovalRequest(
   ctx: Session,
@@ -91,6 +99,17 @@ export async function createApprovalRequest(
   const { code, hash } = newApprovalCode();
 
   const { row, owners } = await withDbSession(ctx, async (db) => {
+    // One filer per account at a time, so concurrent calls cannot all pass the caps.
+    await db.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`approval-requests:${ctx.accountId}`]);
+    const counts = await db.query<{ open: number; recent: number }>(
+      `SELECT count(*) FILTER (WHERE status IN ('pending', 'locked') AND expires_at > now())::int AS open,
+              count(*) FILTER (WHERE created_at > now() - interval '1 hour')::int AS recent
+         FROM approval_requests WHERE account_id = $1`,
+      [ctx.accountId],
+    );
+    if (counts.rows[0].open >= MAX_OPEN_REQUESTS) throw new ToolUserError(TOO_MANY_OPEN);
+    if (counts.rows[0].recent >= MAX_REQUESTS_PER_HOUR) throw new ToolUserError(TOO_MANY_PER_HOUR);
+
     const { rows } = await db.query<{ id: string; expires_at: string }>(
       `INSERT INTO approval_requests
          (account_id, tool_name, input, risk, summary_title, summary_body, entity_type, entity_id,
