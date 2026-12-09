@@ -2,6 +2,7 @@ import { z } from "zod";
 import { invoiceStatusSchema } from "@ai-fsm/domain";
 import type { Executor, Session, ToolModule } from "./types";
 import { money, READ_ONLY } from "./shared";
+import { amountDueCents } from "../../invoices/payments";
 
 const inputShape = {
   status: invoiceStatusSchema.optional().describe("Only this status (draft, sent, partial, paid, overdue, void)"),
@@ -17,6 +18,7 @@ type Row = {
   invoice_kind: string | null;
   total_cents: number;
   paid_cents: number;
+  deposit_cents: number;
   due_date: string | null;
   sent_at: string | null;
   client_id: string;
@@ -28,7 +30,7 @@ type Row = {
 export async function run(exec: Executor, ctx: Session, input: unknown): Promise<unknown> {
   const { status, client_id, limit } = schema.parse(input ?? {});
   const { rows } = await exec.query<Row>(
-    `SELECT i.id, i.invoice_number, i.status, i.invoice_kind, i.total_cents, i.paid_cents,
+    `SELECT i.id, i.invoice_number, i.status, i.invoice_kind, i.total_cents, i.paid_cents, i.deposit_cents,
             i.due_date, i.sent_at, i.client_id, c.name AS client_name, i.job_id, i.updated_at
        FROM invoices i
        JOIN clients c ON c.id = i.client_id
@@ -49,7 +51,8 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
     job_id: r.job_id,
     total: money(r.total_cents),
     paid: money(r.paid_cents),
-    balance: money(r.total_cents - r.paid_cents),
+    // What is still owed, the way the app counts it: total − deposit credit − payments.
+    balance: money(amountDueCents(Number(r.total_cents), Number(r.paid_cents), Number(r.deposit_cents ?? 0))),
     due_date: r.due_date,
     sent_at: r.sent_at,
     updated_at: r.updated_at,

@@ -3,6 +3,7 @@ import { ToolUserError, type Session } from "../types";
 import { money } from "../shared";
 import { callRoute } from "./call-route";
 import { withReadOnlySession } from "../../read-session";
+import { amountDueCents } from "../../../invoices/payments";
 
 /** Shared by the invoice and payment tools (TASK-267). */
 export const invoiceId = z.string().uuid().describe("Invoice UUID (from list_invoices)");
@@ -26,15 +27,22 @@ export function compactLine(l: Row) {
   };
 }
 
-/** The routes' `totals` object (subtotal, tax, total, paid, balance). */
+/**
+ * The routes' `totals` object (subtotal, tax, total, paid, balance). The
+ * routes' balance_cents is total − deposit credit (what the invoice may
+ * collect, payments not counted); `balance` here is what is still owed,
+ * amountDueCents(total, paid, deposit) as the app shows it.
+ */
 export function compactTotals(t: Row | null | undefined) {
   if (!t) return null;
+  const total = num(t.total_cents);
+  const paid = num(t.paid_cents);
   return {
     subtotal: money(num(t.subtotal_cents)),
     tax: money(num(t.tax_cents)),
-    total: money(num(t.total_cents)),
-    paid: money(num(t.paid_cents)),
-    balance: money(num(t.balance_cents)),
+    total: money(total),
+    paid: money(paid),
+    balance: money(amountDueCents(total, paid, total - num(t.balance_cents))),
   };
 }
 
