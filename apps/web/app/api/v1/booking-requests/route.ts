@@ -41,8 +41,9 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
     await client.query(
       `SELECT set_config('app.current_user_id', $1, true),
               set_config('app.current_account_id', $2, true),
-              set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role]
+              set_config('app.current_role', $3, true),
+              set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""]
     );
 
     const { bookingId, clientId, propertyId, jobId } = await createIntakeRecords(client, {
@@ -87,11 +88,15 @@ export const GET = withRole(["owner", "admin"], async (request: NextRequest, ses
   const pool = getPool();
   const client = await pool.connect();
   try {
+    // set_config(..., true) lasts only for the transaction: without BEGIN the
+    // RLS session would be gone by the next query (restricted role saw nothing).
+    await client.query("BEGIN");
     await client.query(
       `SELECT set_config('app.current_user_id', $1, true),
               set_config('app.current_account_id', $2, true),
-              set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role]
+              set_config('app.current_role', $3, true),
+              set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""]
     );
 
     const conditions: string[] = ["br.account_id = $1"];
@@ -129,6 +134,7 @@ export const GET = withRole(["owner", "admin"], async (request: NextRequest, ses
       { status: 500 }
     );
   } finally {
+    await client.query("ROLLBACK").catch(() => undefined);
     client.release();
   }
 });

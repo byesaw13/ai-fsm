@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { SignJWT } from "jose";
 import { withRole } from "@/lib/auth/middleware";
 import { withEstimateContext } from "@/lib/estimates/db";
+import { CHANGED, expectedRevision } from "@/lib/approvals/revision";
+import { estimateSendRevision, loadEstimateSendPlan } from "@/lib/estimates/send-revision";
+import { ToolUserError } from "@/lib/mcp/tools/types";
 import { appendAuditLog } from "@/lib/db/audit";
 import { logger } from "@/lib/logger";
 import { sendEmail, appUrl, isEmailConfigured } from "@/lib/email/mailer";
@@ -42,6 +45,7 @@ export const POST = withRole(["owner", "admin"], async (request, session) => {
   // (in-person delivery, no client email, or staff override).
   // { acknowledgeCostFloor: true } sends a complete quote whose effective rate is
   // below the cost floor (TASK-194).
+  const approved = expectedRevision(request);
   let markOnly = false;
   let acknowledgeCostFloor = false;
   try {
@@ -54,6 +58,20 @@ export const POST = withRole(["owner", "admin"], async (request, session) => {
 
   try {
     const result = await withEstimateContext(session, async (client) => {
+      // send_estimate approval (TASK-270): the send must still be the one the
+      // owner approved (same updated_at, recipient and total), checked under lock.
+      if (approved) {
+        let current: string | null = null;
+        try {
+          current = estimateSendRevision(await loadEstimateSendPlan(client, session.accountId, id, true));
+        } catch (err) {
+          if (!(err instanceof ToolUserError)) throw err;
+        }
+        if (current === null || approved.value === undefined || approved.value !== current) {
+          return { status: 409, code: "CONFLICT", message: CHANGED };
+        }
+      }
+
       const { rows, rowCount } = await client.query(
         `SELECT e.id, e.status, e.job_id, e.total_cents, e.deposit_cents, e.balance_cents,
                 e.expires_at, e.notes, e.sent_at, e.share_token,

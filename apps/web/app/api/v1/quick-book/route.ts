@@ -72,8 +72,9 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
     await client.query(
       `SELECT set_config('app.current_user_id', $1, true),
               set_config('app.current_account_id', $2, true),
-              set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role]
+              set_config('app.current_role', $3, true),
+              set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""]
     );
 
     // ── 1. Resolve or create client ──────────────────────────────────────────
@@ -220,8 +221,8 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
 
     // ── 5. Create visit ──────────────────────────────────────────────────────
     const { rows: visitRows } = await client.query(
-      `INSERT INTO visits (account_id, job_id, work_order_id, assigned_user_id, scheduled_start, scheduled_end, visit_type)
-       VALUES ($1, $2, $3, $4, $5, $6, 'standard')
+      `INSERT INTO visits (account_id, job_id, work_order_id, assigned_user_id, scheduled_start, scheduled_end, visit_type, customer_notices_held)
+       VALUES ($1, $2, $3, $4, $5, $6, 'standard', $7)
        RETURNING *`,
       [
         session.accountId,
@@ -230,6 +231,9 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
         assignedUserId,
         d.scheduled_start,
         d.scheduled_end,
+        // A connector (Claude) booking is held: no customer confirmation or
+        // reminder until the owner confirms the visit (TASK-261). App users never are.
+        !!session.client,
       ],
     );
     const visit = visitRows[0];

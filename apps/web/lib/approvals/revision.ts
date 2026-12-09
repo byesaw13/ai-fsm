@@ -115,6 +115,16 @@ export async function pricingSettingsRevision(db: Querier, accountId: string, mo
  * and throw RevisionConflict unless it matches. A missing record is left to
  * the route's own not-found answer.
  */
+/** Estimates (delete): updated_at and status. */
+export async function estimateRevision(db: Querier, accountId: string, id: string, mode?: RowLock) {
+  const { rows } = await db.query(
+    `SELECT concat_ws('|', to_json(updated_at) #>> '{}', status) AS revision
+       FROM estimates WHERE id = $1 AND account_id = $2${lock(mode)}`,
+    [id, accountId],
+  );
+  return rows[0] ? ((rows[0].revision as string | null) ?? null) : undefined;
+}
+
 /**
  * Jobs (archive, merge): per job in id order, its updated_at and status plus
  * its visit and non-void invoice counts, so a visit booked or an invoice made

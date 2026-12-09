@@ -24,6 +24,20 @@ import listCommitments from "./list-commitments";
 import listInvoices from "./list-invoices";
 import listJobs from "./list-jobs";
 import listPropertyNotes from "./list-property-notes";
+import listBookingRequests from "./list-booking-requests";
+import getBookingRequest from "./get-booking-request";
+import getEstimate from "./get-estimate";
+import createBookingRequest from "./write/create-booking-request";
+import updateBookingRequest from "./write/update-booking-request";
+import convertBookingRequest from "./write/convert-booking-request";
+import quickBook from "./write/quick-book";
+import updateEstimate from "./write/update-estimate";
+import changeEstimateStatus from "./write/change-estimate-status";
+import recordCustomerDecision from "./write/record-customer-decision";
+import sendEstimate from "./write/send-estimate";
+import createJobFromEstimate from "./write/create-job-from-estimate";
+import setEstimateTravel from "./write/set-estimate-travel";
+import deleteEstimate from "./write/delete-estimate";
 import createCommitment from "./write/create-commitment";
 import createClient from "./write/create-client";
 import createProperty from "./write/create-property";
@@ -94,6 +108,9 @@ export const readTools: ToolModule[] = [
   listInvoices,
   listJobs,
   listPropertyNotes,
+  listBookingRequests,
+  getBookingRequest,
+  getEstimate,
   listExpenses,
   getExpense,
 ];
@@ -118,6 +135,17 @@ export const writeTools: WriteToolModule[] = [
   changeJobStatus,
   archiveJob,
   mergeJobs,
+  createBookingRequest,
+  updateBookingRequest,
+  convertBookingRequest,
+  quickBook,
+  updateEstimate,
+  changeEstimateStatus,
+  recordCustomerDecision,
+  sendEstimate,
+  createJobFromEstimate,
+  setEstimateTravel,
+  deleteEstimate,
   updateProperty,
   managePropertyContact,
   createInvoice,

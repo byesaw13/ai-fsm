@@ -18,7 +18,7 @@ describe("MCP tool discovery", () => {
     try {
       await client.connect(clientTransport);
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(66);
+      expect(tools).toHaveLength(80);
       for (const tool of tools) {
         expect(tool._meta?.securitySchemes).toEqual([{ type: "oauth2", scopes: ["mcp"] }]);
       }

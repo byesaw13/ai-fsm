@@ -54,7 +54,7 @@ export async function loadPricingSettings(
     `SELECT * FROM business_pricing_settings WHERE account_id = $1`,
     [accountId]
   );
-  if ((existing.rowCount ?? 0) > 0) {
+  if (existing.rows.length > 0) {
     return rowToPricingSettings(existing.rows[0] as Record<string, unknown>);
   }
 

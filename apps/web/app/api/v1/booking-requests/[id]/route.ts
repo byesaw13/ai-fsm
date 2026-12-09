@@ -22,11 +22,15 @@ export const GET = withRole(["owner", "admin"], async (request: NextRequest, ses
   const pool = getPool();
   const client = await pool.connect();
   try {
+    // set_config(..., true) lasts only for the transaction: without BEGIN the
+    // RLS session would be gone by the next query (restricted role saw nothing).
+    await client.query("BEGIN");
     await client.query(
       `SELECT set_config('app.current_user_id', $1, true),
               set_config('app.current_account_id', $2, true),
-              set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role]
+              set_config('app.current_role', $3, true),
+              set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""]
     );
 
     const { rows } = await client.query(
@@ -48,6 +52,7 @@ export const GET = withRole(["owner", "admin"], async (request: NextRequest, ses
     logger.error("GET /api/v1/booking-requests/[id] error", err, { traceId: session.traceId });
     return NextResponse.json({ error: { code: "INTERNAL_ERROR", message: "Failed to fetch booking request", traceId: session.traceId } }, { status: 500 });
   } finally {
+    await client.query("ROLLBACK").catch(() => undefined);
     client.release();
   }
 });
@@ -84,8 +89,9 @@ export const PATCH = withRole(["owner", "admin"], async (request: NextRequest, s
     await client.query(
       `SELECT set_config('app.current_user_id', $1, true),
               set_config('app.current_account_id', $2, true),
-              set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role]
+              set_config('app.current_role', $3, true),
+              set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""]
     );
 
     const { rows: existing } = await client.query(

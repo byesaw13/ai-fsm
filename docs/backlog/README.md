@@ -252,6 +252,7 @@ closed in tests; owner-flow AC still open.
 | TASK-267 | [Full connector access, with owner approval for risky actions](TASK-267-mcp-full-access-approvals.md) | 005 | In Progress |
 | TASK-268 | [A customer's texts go on their open job, and a resent text is logged once](TASK-268-one-job-per-text-conversation.md) | 001 | In Progress |
 | TASK-269 | [Clean up duplicate jobs and fix properties from chat](TASK-269-job-and-property-cleanup-tools.md) | 005 | In Progress |
+| TASK-270 | [Requests and estimates from chat](TASK-270-requests-and-estimates-tools.md) | 005 | In Progress |
 | TASK-182 | [On approval, request the deposit and start scheduling](../archive/backlog-done/TASK-182-deposit-request-scheduling.md) | 002 | Done |
 | TASK-001 | Vehicle Mileage Sessions | 001 | Done |
 | TASK-002 | Vehicle Session Recovery | 001 | Done |
