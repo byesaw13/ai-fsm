@@ -23,6 +23,8 @@ import getApprovalStatus from "./get-approval-status";
 import listCommitments from "./list-commitments";
 import listInvoices from "./list-invoices";
 import createCommitment from "./write/create-commitment";
+import createClient from "./write/create-client";
+import createProperty from "./write/create-property";
 import createDraftEstimate from "./write/create-draft-estimate";
 import updateEstimateLines from "./write/update-estimate-lines";
 import setOwnerAdjustment from "./write/set-owner-adjustment";
@@ -96,6 +98,8 @@ export const writeTools: WriteToolModule[] = [
   approveRequest,
   denyRequest,
   createCommitment,
+  createClient,
+  createProperty,
   createInvoice,
   createDepositInvoice,
   createProgressInvoice,

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { withRole } from "@/lib/auth/middleware";
 import type { AuthSession } from "@/lib/auth/middleware";
-import { getPool, query } from "@/lib/db";
+import { getPool, queryForSession } from "@/lib/db";
 import { appendAuditLog } from "@/lib/db/audit";
 import { logger } from "@/lib/logger";
 
@@ -38,7 +38,8 @@ export const GET = withRole(["owner", "admin"], async (request: NextRequest, ses
   }
   params.push(limit);
 
-  const rows = await query(
+  const rows = await queryForSession(
+    session,
     `SELECT p.*, c.name AS client_name,
             COUNT(DISTINCT j.id)::int AS job_count,
             COUNT(DISTINCT v.id)::int AS visit_count
@@ -78,8 +79,8 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
   try {
     await client.query("BEGIN");
     await client.query(
-      `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true), set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role]
+      `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true), set_config('app.current_role', $3, true), set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""]
     );
 
     const { client_id, name, address, city, state, zip, notes } = parsed.data;
