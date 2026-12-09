@@ -4,6 +4,18 @@ import { logger } from "../logger";
 import { ZodError } from "zod";
 import { ToolUserError, type Executor, type Session } from "./tools/types";
 import { tools } from "./tools";
+import type { AnyToolModule } from "./tools/types";
+
+export const DOS_CLIENT = "dovetails-os";
+
+/** The one listing rule: push tools need their `clients` to include the caller; `hiddenFrom` hides a tool. */
+export function visibleTools(client: string | undefined): AnyToolModule[] {
+  return tools.filter((tool) => {
+    if (tool.kind === "push" && !tool.clients.includes(client ?? "")) return false;
+    if (tool.hiddenFrom?.includes(client ?? "")) return false;
+    return true;
+  });
+}
 
 /**
  * Run `fn` in a read-only, RLS-scoped transaction as `session`. Two guards back
@@ -60,9 +72,7 @@ export function toolErrorBody(
  */
 export function createMcpServer(session: Session): McpServer {
   const server = new McpServer({ name: "dovetails-fsm", version: "0.1.0" });
-  for (const tool of tools) {
-    // Push tools are listed only to the clients allowed to call them.
-    if (tool.kind === "push" && !tool.clients.includes(session.client ?? "")) continue;
+  for (const tool of visibleTools(session.client)) {
     server.registerTool(
       tool.name,
       {

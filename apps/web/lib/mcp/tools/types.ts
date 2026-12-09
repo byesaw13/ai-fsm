@@ -2,6 +2,17 @@ import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { ZodRawShape } from "zod";
 import type { AuthSession } from "../../auth/middleware";
 
+/** Why a write tool needs owner approval before it acts. */
+export type RiskKind = "customer_send" | "pricing" | "delete";
+
+/** What the owner sees when a risky write is filed for approval. */
+export interface ApprovalSummary {
+  title: string;
+  body: string;
+  entity_type: string;
+  entity_id: string | null;
+}
+
 /** The resolved owner/admin identity a tool runs as. */
 export type Session = AuthSession;
 
@@ -29,6 +40,8 @@ export interface ToolModule {
   description: string;
   inputShape: ZodRawShape;
   annotations: ToolAnnotations;
+  /** Client slugs that must not see this tool. */
+  hiddenFrom?: string[];
   run(exec: Executor, ctx: Session, input: unknown): Promise<unknown>;
 }
 
@@ -46,6 +59,14 @@ export interface WriteToolModule {
   inputShape: ZodRawShape;
   annotations: ToolAnnotations;
   routes: string[];
+  /** Client slugs that must not see this tool. */
+  hiddenFrom?: string[];
+  /** Set when the tool files an owner-approval request instead of acting. */
+  risk?: RiskKind;
+  /** Required when `risk` is set; may throw ToolUserError. */
+  summarize?(ctx: Session, input: unknown): Promise<ApprovalSummary>;
+  /** The record's updated_at (ISO), or null if it has none. */
+  readRevision?(ctx: Session, input: unknown): Promise<string | null>;
   run(ctx: Session, input: unknown): Promise<unknown>;
 }
 
@@ -63,6 +84,8 @@ export interface PushToolModule {
   description: string;
   inputShape: ZodRawShape;
   annotations: ToolAnnotations;
+  /** Client slugs that must not see this tool. */
+  hiddenFrom?: string[];
   run(ctx: Session, input: unknown): Promise<unknown>;
 }
 

@@ -24,7 +24,7 @@ import { INTERNAL_SECRET_HEADER, internalApiSecret, resolveServiceOwner } from "
 /** Paths a write tool must never call: anything that reaches a customer. */
 export const CUSTOMER_SEND_PATH = /send|sms|email|portal|outbox/i;
 
-export type InternalMethod = "GET" | "POST" | "PATCH";
+export type InternalMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export function internalApiBase(): string {
   const configured = process.env.INTERNAL_API_BASE?.trim();
@@ -70,9 +70,9 @@ export async function callInternalApi(
   method: InternalMethod,
   path: string,
   body: unknown,
-  opts: { traceId: string; accountId: string },
+  opts: { traceId: string; accountId: string; allowCustomerSend?: boolean },
 ): Promise<{ status: number; json: unknown }> {
-  if (!path.startsWith("/api/v1/") || path.includes("..") || CUSTOMER_SEND_PATH.test(path)) {
+  if (!path.startsWith("/api/v1/") || path.includes("..") || (CUSTOMER_SEND_PATH.test(path) && !opts.allowCustomerSend)) {
     throw new Error(`write tool path not allowed: ${path}`);
   }
   // The route will act as the service owner: refuse unless that owner is in
