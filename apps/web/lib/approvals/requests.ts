@@ -56,6 +56,17 @@ export async function ownerIds(db: PoolClient, accountId: string): Promise<strin
   return rows.map((r) => r.id);
 }
 
+const PUSH_BODY_MAX = 180;
+
+/** "<body> · <client> · Code 123456", the body shortened so the code always fits in 180 chars. */
+export function approvalPushBody(body: string, client: string, code: string): string {
+  const suffix = " · " + client + " · Code " + code;
+  const room = PUSH_BODY_MAX - suffix.length;
+  const text = body.trim();
+  const fitted = text.length <= room ? text : text.slice(0, Math.max(0, room - 1)).trimEnd() + "…";
+  return fitted + suffix;
+}
+
 /**
  * File an approval request for a risky tool call. `summarize` errors
  * (ToolUserError) propagate and nothing is stored. Owners get a push with the
@@ -98,7 +109,7 @@ export async function createApprovalRequest(
 
   await sendPushToUsers(ctx.accountId, owners, {
     title: "Approve? " + summary.title,
-    body: summary.body + " · " + client + " · Code " + code,
+    body: approvalPushBody(summary.body, client, code),
     url: "/app/approvals/" + row.id,
     tag: "approval-" + row.id,
     approvalId: row.id,
