@@ -123,6 +123,9 @@ import { PATCH as PRICING_PATCH } from "../../../app/api/v1/pricing/settings/rou
 import { PATCH as PRICE_BOOK_PATCH } from "../../../app/api/v1/price-book/[id]/route";
 import { POST as ACTION_ITEMS_POST } from "../../../app/api/v1/action-items/route";
 import { POST as NOTES_POST } from "../../../app/api/v1/properties/[id]/notes/route";
+import { POST as CLIENTS_POST } from "../../../app/api/v1/clients/route";
+import { GET as PROPERTIES_GET, POST as PROPERTIES_POST } from "../../../app/api/v1/properties/route";
+import { POST as PROPERTY_CONTACTS_POST } from "../../../app/api/v1/properties/[id]/contacts/route";
 import { GET as APPROVALS_GET } from "../../../app/api/v1/approvals/route";
 import { GET as APPROVAL_GET } from "../../../app/api/v1/approvals/[id]/route";
 import { POST as APPROVE_POST } from "../../../app/api/v1/approvals/[id]/approve/route";
@@ -172,6 +175,10 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ["PATCH", /^\/api\/v1\/price-book\/[^/]+$/, PRICE_BOOK_PATCH],
   ["POST", /^\/api\/v1\/properties\/[^/]+\/notes$/, NOTES_POST],
   ["POST", /^\/api\/v1\/action-items$/, ACTION_ITEMS_POST],
+  ["POST", /^\/api\/v1\/clients$/, CLIENTS_POST],
+  ["GET", /^\/api\/v1\/properties$/, PROPERTIES_GET],
+  ["POST", /^\/api\/v1\/properties$/, PROPERTIES_POST],
+  ["POST", /^\/api\/v1\/properties\/[^/]+\/contacts$/, PROPERTY_CONTACTS_POST],
   ["GET", /^\/api\/v1\/approvals$/, APPROVALS_GET],
   ["GET", /^\/api\/v1\/approvals\/[^/]+$/, APPROVAL_GET],
   ["POST", /^\/api\/v1\/approvals\/[^/]+\/approve$/, APPROVE_POST],
@@ -975,6 +982,56 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     expect(after.body.commitments.find((c: any) => c.id === id)).toBeUndefined();
     const all = await call("list_commitments", { open: false });
     expect(all.body.commitments.find((c: any) => c.id === id)?.resolved_at).toBeTruthy();
+  });
+
+  it("create_client makes a realtor, and the same phone again returns that customer", async () => {
+    const phone = `603555${String(Date.now()).slice(-4)}`;
+    const made = await call("create_client", {
+      name: "Rita Realtor", client_type: "realtor", company_name: "Keller Test", phone, other_phones: ["978-555-0199"],
+    });
+    expect(made.isError).toBe(false);
+    expect(made.body).toMatchObject({ client_type: "realtor", already_existed: false });
+    const { rows } = await admin.query(
+      "SELECT relationship_type, company_name, notes, account_id FROM clients WHERE id = $1", [made.body.client_id],
+    );
+    expect(rows[0]).toEqual({ relationship_type: "realtor", company_name: "Keller Test", notes: "Other phones: 978-555-0199", account_id: accountA });
+    expectAttributed(await auditRows("client", made.body.client_id));
+
+    const again = await call("create_client", { name: "Rita R.", phone: `(${phone.slice(0, 3)}) ${phone.slice(3, 6)}-${phone.slice(6)}` });
+    expect(again.body).toMatchObject({ client_id: made.body.client_id, already_existed: true });
+  });
+
+  it("create_property adds a realtor's listing with the seller as owner, once per address; the invoice can then be sponsored", async () => {
+    const realtor = await call("create_client", { name: "Kara Listing", client_type: "realtor", email: `kara-${randomUUID()}@example.test` });
+    const rid = realtor.body.client_id;
+    const made = await call("create_property", {
+      client_id: rid, client_role: "realtor", address: "30 Kendall Pond Rd #52", city: "Derry", state: "NH", owner_name: "Sam Seller",
+    });
+    expect(made.isError).toBe(false);
+    const pid = made.body.property_id;
+    expectAttributed(await auditRows("property", pid));
+    const { rows: contacts } = await admin.query(
+      "SELECT role, client_id, external_name FROM property_contacts WHERE property_id = $1 ORDER BY role", [pid],
+    );
+    expect(contacts).toEqual([
+      { role: "owner", client_id: null, external_name: "Sam Seller" },
+      { role: "realtor", client_id: rid, external_name: null },
+    ]);
+
+    const again = await call("create_property", { client_id: rid, client_role: "realtor", address: "30 kendall pond rd. 52" });
+    expect(again.body).toMatchObject({ property_id: pid, already_existed: true });
+
+    const inv = await call("create_invoice", {
+      client_id: rid, line_items: [{ description: "Pipe insulation", quantity: 1, unit_price_cents: 18500 }],
+    });
+    expect(inv.isError, JSON.stringify(inv.body)).toBe(false);
+    const invoiceId = inv.body.invoice.id;
+    const sponsored = await call("update_invoice", {
+      invoice_id: invoiceId, property_id: pid, billing_context: "realtor_sponsored", sponsored_purpose: "pre_listing",
+    });
+    expect(sponsored.isError, JSON.stringify(sponsored.body)).toBe(false);
+    const { rows: invRows } = await admin.query("SELECT billing_context, property_id FROM invoices WHERE id = $1", [invoiceId]);
+    expect(invRows[0]).toEqual({ billing_context: "realtor_sponsored", property_id: pid });
   });
 
   // === Invoice and payment tools (TASK-267, task 11) ===
