@@ -1,6 +1,6 @@
 import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js";
 import { MCP_SCOPE, mcpResourceUrl } from "./config";
-import { redirectUriMatches } from "./client-metadata";
+import { canonicalRedirectUri } from "./client-metadata";
 import { CODE_CHALLENGE } from "./crypto";
 import { getClient, type OAuthClient } from "./store";
 
@@ -74,8 +74,9 @@ export async function parseAuthorizeRequest(params: URLSearchParams, base: strin
       message: "This app was disconnected. Remove it in the app and add the connector again.",
     };
   }
-  const redirectUri = params.get("redirect_uri");
-  if (!redirectUri || !redirectUriMatches(client.redirect_uris, redirectUri)) {
+  const requestedRedirect = params.get("redirect_uri");
+  const redirectUri = requestedRedirect ? canonicalRedirectUri(client.redirect_uris, requestedRedirect) : null;
+  if (!redirectUri) {
     return { kind: "fatal", status: 400, message: "The app sent a redirect address it did not register." };
   }
 

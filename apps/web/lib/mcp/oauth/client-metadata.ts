@@ -3,7 +3,7 @@
  * matching a requested redirect_uri against the registered ones (OAuth 2.1).
  */
 
-const MAX_REDIRECT_URIS = 5;
+const MAX_REDIRECT_URIS = 10;
 const MAX_REDIRECT_URI_LENGTH = 2000;
 const MAX_NAME_LENGTH = 64;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -51,32 +51,46 @@ export function validateRedirectUris(
 }
 
 /**
- * Exact string match against a registered URI. The one exception is OAuth
- * 2.1 8.4.2: for an http loopback URI the port may differ, because a native
- * app picks a free port at run time. Scheme, host, path and query must match.
+ * The redirect to keep for the consent form, the authorization code, and the
+ * browser callback. Exact string match wins. For http loopback (OAuth 2.1
+ * 8.4.2) the port may differ, and localhost, 127.0.0.1, and [::1] are the
+ * same host: Next.js rewrites the first 127.0.0.1 in the authorize URL to
+ * localhost before the route handler reads it, so a client that registered
+ * 127.0.0.1 would otherwise be rejected. The returned string uses the
+ * registered host and the requested port, which is what the native app sends
+ * again at the token endpoint. Path and query stay exact. https stays exact.
  */
-export function redirectUriMatches(registered: readonly string[], requested: string): boolean {
-  if (registered.includes(requested)) return true;
+export function canonicalRedirectUri(registered: readonly string[], requested: string): string | null {
+  if (registered.includes(requested)) return requested;
   let req: URL;
   try {
     req = new URL(requested);
   } catch {
-    return false;
+    return null;
   }
-  if (!isLoopback(req) || req.hash || req.username || req.password) return false;
-  return registered.some((r) => {
+  if (!isLoopback(req) || req.username || req.password || requested.includes("#")) return null;
+  const matches: URL[] = [];
+  for (const candidate of registered) {
+    let reg: URL;
     try {
-      const reg = new URL(r);
-      return (
-        isLoopback(reg) &&
-        reg.hostname === req.hostname &&
-        reg.pathname === req.pathname &&
-        reg.search === req.search
-      );
+      reg = new URL(candidate);
     } catch {
-      return false;
+      continue;
     }
-  });
+    if (!isLoopback(reg) || reg.pathname !== req.pathname || reg.search !== req.search) continue;
+    matches.push(reg);
+  }
+  // Keep the requested host when it was registered (a client may register both
+  // 127.0.0.1 and [::1]); rewrite the host only when none matches.
+  const reg = matches.find((m) => m.hostname === req.hostname) ?? matches[0];
+  if (!reg) return null;
+  const host = reg.hostname.startsWith("[") || !reg.hostname.includes(":") ? reg.hostname : `[${reg.hostname}]`;
+  return `http://${host}${req.port ? `:${req.port}` : ""}${reg.pathname}${reg.search}`;
+}
+
+/** True when canonicalRedirectUri accepts the requested redirect. */
+export function redirectUriMatches(registered: readonly string[], requested: string): boolean {
+  return canonicalRedirectUri(registered, requested) !== null;
 }
 
 /**

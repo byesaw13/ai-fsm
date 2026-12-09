@@ -493,6 +493,13 @@ connects as the owner DB role. Run it when TASK-146 (switch web to
 `ai_fsm_web`) happens.
 Owner checks left: connect the Claude app and ChatGPT (custom connector, URL
 above, sign in as owner, approve; revoke under Settings, Connected apps).
+For ChatGPT on the web, add a custom MCP server at that URL with OAuth and
+dynamic client registration, then sign in to Dovetails as the owner and approve
+the consent page. In Codex, use `codex mcp add ai-fsm --url
+https://app.mydovetails.com/api/mcp` (skip if already listed), then
+`codex mcp login ai-fsm` and approve the same owner consent page. Check
+`codex mcp list` for a logged-in connection. These connections use separate
+OAuth clients; connecting one does not sign in the other.
 Known follow-ups: stored text bodies are capped at 1000 characters; no
 create-customer tool.
 

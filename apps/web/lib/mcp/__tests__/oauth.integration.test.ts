@@ -329,6 +329,28 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
   });
 
   describe("full flow", () => {
+    it("ChatGPT registers, gets owner consent, exchanges a code and lists tools", async () => {
+      const callback = "https://chatgpt.com/connector_platform_oauth_redirect";
+      const clientId = await registerPublic("ChatGPT", callback);
+      const { verifier, challenge } = pkce();
+      const approved = await consent(ownerCookie, authorizeUrl(clientId, challenge, { redirect_uri: callback }));
+      expect(approved.status).toBe(303);
+      const location = new URL(approved.headers.get("location")!);
+      expect(location.origin + location.pathname).toBe(callback);
+      expect(location.searchParams.get("iss")).toBe(BASE);
+      const exchanged = await exchange({
+        grant_type: "authorization_code",
+        code: location.searchParams.get("code")!,
+        redirect_uri: callback,
+        code_verifier: verifier,
+        client_id: clientId,
+        resource: MCP_URL,
+      });
+      expect(exchanged.status).toBe(200);
+      const { access_token } = (await exchanged.json()) as { access_token: string };
+      expect((await mcpPost(listTools(access_token))).status).toBe(200);
+    });
+
     it("SDK client: discovery → registration → consent → PKCE token → tools/list", async () => {
       const provider = new MemoryProvider();
       expect(await auth(provider, { serverUrl: MCP_URL, fetchFn: routeFetch })).toBe("REDIRECT");
@@ -708,10 +730,21 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
   });
 
   describe("registration", () => {
+    it("accepts ChatGPT's multiple HTTPS callbacks", async () => {
+      const callbacks = Array.from({ length: 6 }, (_, index) => `https://chatgpt.com/connector/oauth/test-${index}`);
+      const res = await registerClient({
+        client_name: "ChatGPT",
+        redirect_uris: callbacks,
+        token_endpoint_auth_method: "none",
+      });
+      expect(res.status).toBe(201);
+      expect(await res.json()).toMatchObject({ redirect_uris: callbacks });
+    });
+
     it.each([
       ["a non-loopback http redirect", { redirect_uris: ["http://evil.example/cb"] }, "invalid_redirect_uri"],
       ["a fragment", { redirect_uris: ["https://claude.ai/cb#x"] }, "invalid_redirect_uri"],
-      ["six redirect URIs", { redirect_uris: Array.from({ length: 6 }, (_, i) => `https://a.example/${i}`) }, "invalid_redirect_uri"],
+      ["eleven redirect URIs", { redirect_uris: Array.from({ length: 11 }, (_, i) => `https://a.example/${i}`) }, "invalid_client_metadata"],
       ["a 65-character name", { client_name: "x".repeat(65), redirect_uris: [CALLBACK] }, "invalid_client_metadata"],
       ["the reserved service name", { client_name: "Dovetails OS", redirect_uris: [CALLBACK] }, "invalid_client_metadata"],
       ["an implicit grant", { redirect_uris: [CALLBACK], grant_types: ["implicit"] }, "invalid_client_metadata"],

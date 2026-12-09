@@ -4,6 +4,7 @@ import { ZodError } from "zod";
 import { createApprovalRequest } from "../approvals/requests";
 import { ToolUserError, type Executor, type Session } from "./tools/types";
 import { tools } from "./tools";
+import { MCP_SCOPE } from "./oauth/config";
 import type { AnyToolModule } from "./tools/types";
 import { withReadOnlySession } from "./read-session";
 
@@ -71,6 +72,7 @@ export function createMcpServer(session: Session): McpServer {
         description: tool.description,
         inputSchema: tool.inputShape,
         annotations: tool.annotations,
+        _meta: { securitySchemes: [{ type: "oauth2", scopes: [MCP_SCOPE] }] },
       },
       async (args) => {
         try {

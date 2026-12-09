@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { allowlistedPostLoginNext } from "../../../auth/post-login-destination";
-import { clientNames, redirectUriMatches, redirectUriProblem, validateRedirectUris } from "../client-metadata";
+import { canonicalRedirectUri, clientNames, redirectUriMatches, redirectUriProblem, validateRedirectUris } from "../client-metadata";
 import { consentCsrfToken, pkceS256, randomSecret, verifyConsentCsrfToken } from "../crypto";
 import { resourceAllowed } from "../authorize";
 
@@ -28,9 +28,10 @@ describe("redirect URI registration", () => {
     expect(redirectUriProblem(uri)).not.toBeNull();
   });
 
-  it("bounds the list at 5 and de-duplicates", () => {
+  it("accepts several callback URLs but bounds the list at 10 and de-duplicates", () => {
     expect(validateRedirectUris([])).toMatchObject({ ok: false });
-    expect(validateRedirectUris(Array.from({ length: 6 }, (_, i) => `https://a.example/${i}`))).toMatchObject({ ok: false });
+    expect(validateRedirectUris(Array.from({ length: 6 }, (_, i) => `https://a.example/${i}`))).toMatchObject({ ok: true });
+    expect(validateRedirectUris(Array.from({ length: 11 }, (_, i) => `https://a.example/${i}`))).toMatchObject({ ok: false });
     expect(validateRedirectUris(["https://a.example/x", "https://a.example/x"])).toEqual({
       ok: true,
       uris: ["https://a.example/x"],
@@ -46,11 +47,22 @@ describe("redirect URI matching", () => {
     expect(redirectUriMatches(registered, "https://claude.ai/api/mcp/auth_callback?x=1")).toBe(false);
     expect(redirectUriMatches(registered, "https://claude.ai:443/api/mcp/auth_callback.evil")).toBe(false);
   });
-  it("lets only the port vary for loopback", () => {
+  it("lets the port vary, and treats loopback hosts as the same host", () => {
     expect(redirectUriMatches(registered, "http://127.0.0.1:5555/cb?x=1")).toBe(true);
     expect(redirectUriMatches(registered, "http://127.0.0.1:5555/cb")).toBe(false);
-    expect(redirectUriMatches(registered, "http://localhost:4000/cb?x=1")).toBe(false);
+    expect(redirectUriMatches(registered, "http://localhost:4000/cb?x=1")).toBe(true);
+    expect(redirectUriMatches(registered, "http://[::1]:4000/cb?x=1")).toBe(true);
     expect(redirectUriMatches(registered, "https://127.0.0.1:4000/cb?x=1")).toBe(false);
+    expect(redirectUriMatches(registered, "http://user@localhost:4000/cb?x=1")).toBe(false);
+    expect(redirectUriMatches(registered, "http://localhost:4000/cb?x=1#fragment")).toBe(false);
+    expect(canonicalRedirectUri(registered, "http://127.0.0.1:4000/cb?x=1")).toBe("http://127.0.0.1:4000/cb?x=1");
+    expect(canonicalRedirectUri(registered, "http://localhost:5555/cb?x=1")).toBe("http://127.0.0.1:5555/cb?x=1");
+    expect(canonicalRedirectUri(["http://localhost:1/cb"], "http://127.0.0.1:9/cb")).toBe("http://localhost:9/cb");
+    expect(canonicalRedirectUri(["http://[::1]:1/cb"], "http://127.0.0.1:9/cb")).toBe("http://[::1]:9/cb");
+    const both = ["http://127.0.0.1:4000/cb", "http://[::1]:4000/cb"];
+    expect(canonicalRedirectUri(both, "http://[::1]:5555/cb")).toBe("http://[::1]:5555/cb");
+    expect(canonicalRedirectUri(both, "http://127.0.0.1:5555/cb")).toBe("http://127.0.0.1:5555/cb");
+    expect(canonicalRedirectUri(both, "http://localhost:5555/cb")).toBe("http://127.0.0.1:5555/cb");
   });
 });
 
