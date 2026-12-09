@@ -20,6 +20,8 @@ import searchJobOutcomes from "./search-job-outcomes";
 import draftEstimate from "./draft-estimate";
 import listApprovalRequests from "./list-approval-requests";
 import getApprovalStatus from "./get-approval-status";
+import listCommitments from "./list-commitments";
+import createCommitment from "./write/create-commitment";
 import createDraftEstimate from "./write/create-draft-estimate";
 import updateEstimateLines from "./write/update-estimate-lines";
 import setOwnerAdjustment from "./write/set-owner-adjustment";
@@ -54,6 +56,7 @@ export const readTools: ToolModule[] = [
   draftEstimate,
   listApprovalRequests,
   getApprovalStatus,
+  listCommitments,
 ];
 
 /** Write tools: call /api/v1 routes only (never SQL), destructiveHint: true. */
@@ -67,6 +70,7 @@ export const writeTools: WriteToolModule[] = [
   addNote,
   approveRequest,
   denyRequest,
+  createCommitment,
 ];
 
 /** Push tools: reach owner users only (never a customer); DovetailsOS only. */

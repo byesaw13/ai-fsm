@@ -48,6 +48,7 @@ import { POST as VISITS_POST } from "../../../app/api/v1/jobs/[id]/visits/route"
 import { POST as BULK_VISITS_POST } from "../../../app/api/v1/jobs/[id]/visits/bulk/route";
 import { PATCH as PRICING_PATCH } from "../../../app/api/v1/pricing/settings/route";
 import { PATCH as PRICE_BOOK_PATCH } from "../../../app/api/v1/price-book/[id]/route";
+import { POST as ACTION_ITEMS_POST } from "../../../app/api/v1/action-items/route";
 import { POST as NOTES_POST } from "../../../app/api/v1/properties/[id]/notes/route";
 import { GET as APPROVALS_GET } from "../../../app/api/v1/approvals/route";
 import { GET as APPROVAL_GET } from "../../../app/api/v1/approvals/[id]/route";
@@ -79,6 +80,7 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ["PATCH", /^\/api\/v1\/pricing\/settings$/, PRICING_PATCH],
   ["PATCH", /^\/api\/v1\/price-book\/[^/]+$/, PRICE_BOOK_PATCH],
   ["POST", /^\/api\/v1\/properties\/[^/]+\/notes$/, NOTES_POST],
+  ["POST", /^\/api\/v1\/action-items$/, ACTION_ITEMS_POST],
   ["GET", /^\/api\/v1\/approvals$/, APPROVALS_GET],
   ["GET", /^\/api\/v1\/approvals\/[^/]+$/, APPROVAL_GET],
   ["POST", /^\/api\/v1\/approvals\/[^/]+\/approve$/, APPROVE_POST],
@@ -818,6 +820,28 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     const { rows } = await admin.query("SELECT body, source, created_by FROM property_notes WHERE id = $1", [r.body.note_id]);
     expect(rows[0]).toEqual({ body: "Dog in the yard; use the side gate.", source: "office", created_by: ownerA });
     expectAttributed(await auditRows("property_note", r.body.note_id));
+  });
+
+  it("create_commitment then list_commitments shows it open; resolved ones are excluded by default", async () => {
+    const created = await call("create_commitment", { title: "Call Sarah back", due_at: "2026-12-11T14:00:00Z", entity_type: "client", entity_id: clientA });
+    expect(created.isError).toBe(false);
+    const id = created.body.commitment_id;
+    expect(id).toMatch(UUID);
+    expectAttributed(await auditRows("action_item", id));
+
+    const listed = await call("list_commitments", {});
+    expect(listed.isError).toBe(false);
+    const mine = listed.body.commitments.find((c: any) => c.id === id);
+    expect(mine).toMatchObject({ title: "Call Sarah back", entity_type: "client", entity_id: clientA, resolved_at: null });
+
+    const before = await call("list_commitments", { due_before: "2026-12-01T00:00:00Z" });
+    expect(before.body.commitments.find((c: any) => c.id === id)).toBeUndefined();
+
+    await admin.query("UPDATE action_items SET resolved_at = now() WHERE id = $1", [id]);
+    const after = await call("list_commitments", {});
+    expect(after.body.commitments.find((c: any) => c.id === id)).toBeUndefined();
+    const all = await call("list_commitments", { open: false });
+    expect(all.body.commitments.find((c: any) => c.id === id)?.resolved_at).toBeTruthy();
   });
 
   it("every loopback call carried the caller's client name and none reached a send path", () => {
