@@ -25,8 +25,8 @@ export const PATCH = withRole(["owner", "admin"], async (request, session) => {
   try {
     await client.query("BEGIN");
     await client.query(
-      `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true), set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role],
+      `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true), set_config('app.current_role', $3, true), set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""],
     );
     const data = parsed.data;
     if (data.client_id) {
@@ -97,8 +97,8 @@ export const DELETE = withRole(["owner", "admin"], async (request, session) => {
   try {
     await client.query("BEGIN");
     await client.query(
-      `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true), set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role],
+      `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true), set_config('app.current_role', $3, true), set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""],
     );
     const result = await client.query(
       `DELETE FROM property_contacts WHERE id = $1 AND property_id = $2 AND account_id = $3`,

@@ -115,6 +115,28 @@ export async function pricingSettingsRevision(db: Querier, accountId: string, mo
  * and throw RevisionConflict unless it matches. A missing record is left to
  * the route's own not-found answer.
  */
+/**
+ * Jobs (archive, merge): per job in id order, its updated_at and status plus
+ * its visit and non-void invoice counts, so a visit booked or an invoice made
+ * after the request counts as a change. Locks the job rows when `mode` is set.
+ * Undefined when any job is missing.
+ */
+export async function jobsRevision(db: Querier, accountId: string, ids: string[], mode?: RowLock) {
+  const sorted = [...new Set(ids)].sort();
+  const { rows } = await db.query(
+    `SELECT j.id, concat_ws('|', j.id, to_json(j.updated_at) #>> '{}', j.status,
+              (SELECT count(*) FROM visits v WHERE v.job_id = j.id AND v.account_id = j.account_id),
+              (SELECT count(*) FROM invoices i WHERE i.job_id = j.id AND i.account_id = j.account_id AND i.status <> 'void')
+            ) AS revision
+       FROM jobs j
+      WHERE j.id = ANY($1::uuid[]) AND j.account_id = $2
+      ORDER BY j.id${mode ? ` FOR ${mode.toUpperCase()} OF j` : ""}`,
+    [sorted, accountId],
+  );
+  if (rows.length !== sorted.length) return undefined;
+  return rows.map((r) => r.revision as string).join(";");
+}
+
 export async function enforceRevision(
   expected: { value?: string | null } | undefined,
   read: () => Promise<string | null | undefined>,
