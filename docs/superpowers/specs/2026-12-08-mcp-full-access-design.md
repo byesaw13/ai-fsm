@@ -1,6 +1,6 @@
 # Run Dovetails from Claude — full MCP access and AI management
 
-Date: 2026-12-08 (rev 2) · Owner: Nick · Status: draft for owner approval
+Date: 2026-12-08 (rev 3) · Owner: Nick · Status: approved by owner 2026-12-08
 
 ## Intent
 
@@ -189,10 +189,24 @@ does that thinking itself, and `draft_estimate` covers estimating.
   the calling client, and a plain-language summary ("Send invoice INV-0042
   to Sarah Lee, sarah@…, $1,240.00"). Then it pushes that summary to
   Nick's phone and returns `{status: "awaiting_approval", approval_id}`.
-- Nick opens the request in ai-fsm (an approvals list with Approve and
-  Decline). On Approve, ai-fsm runs the stored call through the same
+- **The notification must be clear on its own.** Its title names the action
+  ("Send invoice?", "Change labor rate?", "Delete visit?"). Its body says
+  who, what and how much, in plain words (recipient name and address or
+  phone, record number, amount, old → new value for pricing), and which app
+  asked. It has **Approve** and **Deny** buttons right on it. Tapping the body
+  opens the full request in ai-fsm with the same two buttons.
+- **Approve in chat with a confirmation code.** The notification also shows
+  a 6-digit code. Nick can approve from Claude chat by typing it. Claude
+  calls `approve_request(approval_id, code)` or `deny_request(approval_id)`.
+  The code reaches Nick only through the phone notification, so Claude can't
+  approve on its own and a scheduled run can't approve at all. Each code
+  works once, only for its own request, and dies when the request expires.
+  Five wrong codes lock the request until Nick approves it in ai-fsm. Denying
+  needs no code.
+- However it's approved, ai-fsm runs the stored call through the same
   `/api/v1` route, as long as the record hasn't changed since; otherwise
-  it refuses and says why. Requests expire after 72 hours.
+  it refuses and says why. Requests expire after 72 hours. The audit log
+  records who approved and how (notification, ai-fsm screen, or chat code).
 - A read tool `get_approval_status` lets chat or a later run see the outcome.
 - This replaces the blanket `CUSTOMER_SEND_PATH` ban. A send, sms or email
   path is callable only by the approval executor, never by a tool directly.
@@ -225,7 +239,8 @@ does that thinking itself, and `draft_estimate` covers estimating.
 
 - **Scheduled-run permissions:** reads, `create_commitment`,
   `notify_owner`, draft-only writes (`create_draft_estimate`), and risky
-  tools (which only file approval requests). No other writes are listed in
+  tools (which only file approval requests; scheduled runs never get the
+  code, so they cannot approve). No other writes are listed in
   their prompts. The connector doesn't yet tell a scheduled run apart from
   chat, so this is enforced by the prompt for now, and by ai-fsm for every
   risky action.
@@ -273,7 +288,9 @@ sets the new tools' permissions.
   `app/api/v1`.
 - Risky tools never call their route directly. Each one creates an approval
   request, and executing it is tested for approve, decline, expired and
-  stale-revision cases. A send, sms or email path is reachable only from the
+  stale-revision cases, through each of the three ways to approve. Chat-code
+  tests cover a wrong code, a reused code, another request's code, the lockout
+  after five wrong codes, and an expired code. A send, sms or email path is reachable only from the
   approval executor.
 - The `dovetails-os` client sees exactly today's 27 tools.
 - Writes carry `destructiveHint: true`, reads `readOnlyHint: true`.
@@ -298,13 +315,15 @@ route for reads, the approvals screen layout (follow
 `docs/working/ux-implementation-direction.md`), and how a scheduled run's
 client name appears (record it in the audit log).
 
-## Open for Nick
+## Owner decisions (2026-12-08)
 
-1. Approval option 2 (server-side tap only for sends, pricing and deletes):
-   confirm, or pick 1 or 3.
-2. Brain policy comes from Notion specs that are still drafts. Which brain
-   rules count as approved for v1 (e.g. callback 90%, workload 4–6 weeks)
-   gets confirmed when the `dovetails-brains` content is written in phase 2.
+1. **Approval option 2 approved.** A tap is required for customer sends,
+   pricing and deletes, provided the notification is clear and offers
+   Approve or Deny. Nick also wants to approve in chat with a confirmation,
+   which is designed as the one-time code above.
+2. **Agreed:** which draft Notion brain rules count for v1 (e.g. callback 90%,
+   workload 4–6 weeks) is confirmed with Nick when the `dovetails-brains`
+   content is written in phase 2.
 
 ## Risks
 
