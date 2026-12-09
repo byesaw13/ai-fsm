@@ -14,7 +14,7 @@ vi.mock("@/lib/db", () => ({
   query: m.query,
   queryOne: m.queryOne,
 }));
-vi.mock("@/lib/communications-log", () => ({ logCommunication: m.logCommunication }));
+vi.mock("@/lib/communications-log", () => ({ logCommunication: m.logCommunication, phoneEventLogged: async () => false }));
 vi.mock("@/lib/sms/gateway", () => ({
   isSmsGatewayConfigured: () => false,
   sendSmsViaGateway: vi.fn(),

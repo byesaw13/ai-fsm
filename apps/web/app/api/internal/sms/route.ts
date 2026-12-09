@@ -8,7 +8,8 @@ import { normalizePhone } from "@/lib/phone";
 import { getClientContext } from "@/lib/sms/context";
 import { classifySms, type SmsClassification } from "@/lib/sms/classify";
 import { phoneDigits } from "@/lib/clients/match";
-import { logCommunication } from "@/lib/communications-log";
+import { logCommunication, phoneEventLogged } from "@/lib/communications-log";
+import { phoneEventTime } from "@/lib/phone-app/event-key";
 import { detectSmsKeyword, replyForSmsKeyword, type SmsKeyword } from "@/lib/sms/keywords";
 import { SMS_CONSENT_TEXT } from "@/lib/sms/consent";
 import {
@@ -104,6 +105,7 @@ async function handleSmsKeyword(opts: {
     jobId: null,
     bodyPreview: message.slice(0, 1000),
     externalId: externalId ?? null,
+    occurredAt: phoneEventTime(externalId),
   });
   if (externalId && claimId === null) {
     logger.info("SMS keyword duplicate ignored (claim)", { traceId, externalId, keyword });
@@ -306,7 +308,9 @@ export async function POST(req: NextRequest) {
       `SELECT id FROM communications_log WHERE account_id = $1 AND external_id = $2 LIMIT 1`,
       [accountId, external_id]
     );
-    if (seen) {
+    // A reinstalled or moved phone app re-sends recent texts under a new
+    // device id; phoneEventLogged matches them on the phone-side time.
+    if (seen || (await phoneEventLogged(accountId, external_id, phoneDigits(phone)))) {
       logger.info("SMS duplicate ignored", { traceId, external_id });
       return NextResponse.json({ duplicate: true });
     }
@@ -349,6 +353,7 @@ export async function POST(req: NextRequest) {
       clientId: existing.id,
       bodyPreview: message.slice(0, 1000),
       externalId: external_id ?? null,
+      occurredAt: phoneEventTime(external_id),
     });
     if (external_id && claimId === null) {
       logger.info("SMS YES duplicate ignored (claim)", { traceId, external_id });
@@ -445,6 +450,7 @@ export async function POST(req: NextRequest) {
       jobId: null,
       bodyPreview: message.slice(0, 1000),
       externalId: external_id ?? null,
+      occurredAt: phoneEventTime(external_id),
     });
     if (external_id && claimId === null) {
       return NextResponse.json({ duplicate: true });
@@ -527,6 +533,7 @@ export async function POST(req: NextRequest) {
     jobId: null,
     bodyPreview: message.slice(0, 1000),
     externalId: external_id ?? null,
+    occurredAt: phoneEventTime(external_id),
   });
   if (external_id && commsId === null) {
     logger.info("SMS duplicate ignored (claim)", { traceId, external_id });
@@ -534,8 +541,8 @@ export async function POST(req: NextRequest) {
   }
 
   const lowConfidence = ai.confidence === "low";
-  const activeJobId =
-    context.recentJobs.find((j) => ACTIVE_JOB_STATUSES.includes(j.status))?.id ?? null;
+  const activeJob = context.recentJobs.find((j) => ACTIVE_JOB_STATUSES.includes(j.status)) ?? null;
+  const activeJobId = activeJob?.id ?? null;
 
   // ── intent routing (confirm-first; never auto-mutates estimates) ────────
   let jobId: string | null = null;
@@ -556,8 +563,16 @@ export async function POST(req: NextRequest) {
       actionLine = "⚠️ Approval received — no single open estimate to match";
     }
   } else if (ai.message_type === "new_inquiry") {
-    jobId = await createDraftJob(accountId, clientId, userId, ai, message);
-    actionLine = "✅ Draft job created";
+    // One open job per customer conversation: a second text about a job
+    // already in progress is added to it, not made into another draft. If it
+    // really is a new request, the owner splits it off in the app.
+    if (activeJobId) {
+      jobId = activeJobId;
+      actionLine = `📎 Added to open job: ${activeJob?.title ?? "untitled"}`;
+    } else {
+      jobId = await createDraftJob(accountId, clientId, userId, ai, message);
+      actionLine = "✅ Draft job created";
+    }
   } else if (ai.message_type === "cancellation") {
     jobId = activeJobId;
     actionLine = "❌ Cancellation flagged — review the job";
@@ -566,10 +581,11 @@ export async function POST(req: NextRequest) {
     jobId = activeJobId;
   }
 
-  // Review queue: low-confidence (or unmatched approval) messages still get
-  // attached to a job so the thread is captured, then flagged in the reply line.
+  // Review queue: low-confidence (or unmatched approval) messages are flagged
+  // and filed on the customer's open job when there is one. A guess never
+  // creates a job: the text stays on the customer record for the owner.
   if (needsReview) {
-    if (!jobId) jobId = await createDraftJob(accountId, clientId, userId, ai, message);
+    if (!jobId) jobId = activeJobId;
     if (ai.message_type !== "approval") actionLine = "🔎 Needs review (low confidence)";
   }
 

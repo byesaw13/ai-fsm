@@ -74,10 +74,15 @@ const CLASSIFY_TOOL: Anthropic.Tool = {
       customer_name: { type: ["string", "null"] },
       job_title: {
         type: ["string", "null"],
-        description: "Short job title for new_inquiry (max 60 chars); null otherwise.",
+        description:
+          "Short job title for new_inquiry (max 60 chars); null otherwise. Name a street, town or address only if this message states it; never take one from the customer's other jobs.",
       },
       job_type: { type: "string", enum: SMS_JOB_TYPES as unknown as string[] },
-      description: { type: "string", description: "What they need or are saying." },
+      description: {
+        type: "string",
+        description:
+          "What they need or are saying, from this message. Do not add an address, town, property owner or other party that this message does not state.",
+      },
       urgency: { type: "string", enum: ["asap", "this_week", "this_month", "flexible"] },
       reply: {
         type: "string",
@@ -97,7 +102,7 @@ const CLASSIFY_TOOL: Anthropic.Tool = {
   },
 };
 
-const SYSTEM_PROMPT = `You are the intake assistant for Dovetails Services LLC, a handyman and woodworking business owned by Nick Garon in New England. You read inbound SMS to the business line and classify them so the right action is taken. Be accurate and concise. Use the customer's history (provided) to write informed replies and to link approvals/questions to the correct open estimate. Always call the classify_sms tool.`;
+const SYSTEM_PROMPT = `You are the intake assistant for Dovetails Services LLC, a handyman and woodworking business owned by Nick Garon in New England. You read inbound SMS to the business line and classify them so the right action is taken. Be accurate and concise. Use the customer's history (provided) to write informed replies and to link approvals/questions to the correct open estimate. The history can include other jobs at other addresses: never move an address, town or person from one job into another. If this message continues a conversation about an open job, it is a follow_up, not a new_inquiry. Always call the classify_sms tool.`;
 
 /**
  * Safe fallback when the model is unavailable or errors. Marked `low` confidence
