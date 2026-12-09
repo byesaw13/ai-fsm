@@ -23,7 +23,7 @@ export async function run(ctx: Session, input: unknown): Promise<unknown> {
 const tool: WriteToolModule = {
   kind: "write",
   name: "add_labor_from_time",
-  title: "Bill labor from tracked time",
+  title: "Add labor to invoice from tracked time",
   description:
     "Set a draft job invoice's labor line from the job's tracked work time (rounded to quarter hours at the account's billing rate), through ai-fsm's labor-from-time route. Replaces the existing labor line if there is one.",
   inputShape,
