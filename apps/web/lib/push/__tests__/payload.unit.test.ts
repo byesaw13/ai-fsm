@@ -30,4 +30,19 @@ describe("buildPushPayload", () => {
   it("falls back to a default title", () => {
     expect(buildPushPayload({ title: "" }).title).toBe("Dovetails");
   });
+
+  it("adds approve/deny actions and approvalId when approvalId is set", () => {
+    const p = buildPushPayload({ title: "Approve?", approvalId: "a1" });
+    expect(p.data.approvalId).toBe("a1");
+    expect(p.actions).toEqual([
+      { action: "approve", title: "Approve" },
+      { action: "deny", title: "Deny" },
+    ]);
+  });
+
+  it("has no actions key and no approvalId without approvalId", () => {
+    const p = buildPushPayload({ title: "Hi" });
+    expect("actions" in p).toBe(false);
+    expect("approvalId" in p.data).toBe(false);
+  });
 });
