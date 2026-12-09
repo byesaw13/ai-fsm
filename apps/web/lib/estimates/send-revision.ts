@@ -24,6 +24,7 @@ export async function loadEstimateSendPlan(
   db: Querier,
   accountId: string,
   estimateId: string,
+  /** NO KEY UPDATE: blocks edits but lets the send's communications_log insert (another connection) take its FK key-share lock. */
   lockRows = false,
 ): Promise<EstimateSendPlan> {
   const { rows } = await db.query(
@@ -32,7 +33,7 @@ export async function loadEstimateSendPlan(
             c.sms_consent, c.preferred_contact
        FROM estimates e
        JOIN clients c ON c.id = e.client_id
-      WHERE e.id = $1 AND e.account_id = $2${lockRows ? " FOR UPDATE OF e, c" : ""}`,
+      WHERE e.id = $1 AND e.account_id = $2${lockRows ? " FOR NO KEY UPDATE OF e, c" : ""}`,
     [estimateId, accountId],
   );
   const row = rows[0] as Record<string, unknown> | undefined;

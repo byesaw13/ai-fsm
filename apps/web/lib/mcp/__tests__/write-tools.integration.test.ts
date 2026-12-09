@@ -1740,7 +1740,15 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     const clearHourWindow = () =>
       admin.query("UPDATE approval_requests SET created_at = created_at - interval '2 hours' WHERE account_id = $1", [accountA]);
     afterAll(clearHourWindow);
+    // CI sets E2E_SKIP_EMAIL_DELIVERY, which makes the estimate route mark sent
+    // without emailing; these tests check the real delivery path.
+    const skipFlag = process.env.E2E_SKIP_EMAIL_DELIVERY;
+    afterAll(() => {
+      if (skipFlag === undefined) delete process.env.E2E_SKIP_EMAIL_DELIVERY;
+      else process.env.E2E_SKIP_EMAIL_DELIVERY = skipFlag;
+    });
     beforeAll(async () => {
+      delete process.env.E2E_SKIP_EMAIL_DELIVERY;
       await clearHourWindow();
       // As in production: the account has pricing settings, so send_estimate
       // checks the first-send gate before filing.
@@ -1844,6 +1852,27 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       expect(out.isError, JSON.stringify(out.body)).toBe(false);
       const row = (await admin.query("SELECT travel_charge_mode FROM estimates WHERE id = $1", [e.estimate_id])).rows[0];
       expect(row.travel_charge_mode).toBe("waive");
+    });
+
+    it("record_customer_decision drafts the deposit invoice but never sends it", async () => {
+      const dee = await one("INSERT INTO clients (account_id, name, email) VALUES ($1, 'Dee Deposit', 'dee@a.example.test') RETURNING id", [accountA]);
+      const e = await draft(dee);
+      await admin.query(
+        `UPDATE estimates SET deposit_required = true, deposit_type = 'fixed', deposit_fixed_cents = 10000, deposit_cents = 10000,
+                status = 'sent', sent_at = now() WHERE id = $1`,
+        [e.estimate_id],
+      );
+      const emailsBefore = delivery.emails.length;
+      const textsBefore = delivery.texts;
+      const out = await call("record_customer_decision", { estimate_id: e.estimate_id, decision: "approved" });
+      expect(out.isError, JSON.stringify(out.body)).toBe(false);
+      expect(out.body.deposit_invoice_id).toMatch(UUID);
+      // The route's auto-send was skipped for the connector (app users get "sent" or another outcome).
+      expect(out.body.deposit_request).toBe("held");
+      const inv = (await admin.query("SELECT status, sent_at FROM invoices WHERE id = $1", [out.body.deposit_invoice_id])).rows[0];
+      expect(inv).toEqual({ status: "draft", sent_at: null });
+      expect(delivery.emails.length).toBe(emailsBefore);
+      expect(delivery.texts).toBe(textsBefore);
     });
 
     it("change_estimate_status expires a sent estimate", async () => {

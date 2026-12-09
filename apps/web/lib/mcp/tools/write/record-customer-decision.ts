@@ -16,8 +16,18 @@ export async function run(ctx: Session, input: unknown): Promise<unknown> {
     status: decision,
     ...(option_id ? { option_id } : {}),
   });
-  const est = (json as { data?: Record<string, unknown> }).data ?? {};
-  return { estimate_id, status: est.status ?? decision, ...(decision === "approved" ? { next: "create_job_from_estimate" } : {}) };
+  const r = ((json as { data?: Record<string, unknown> }).data ?? json) as Record<string, unknown>;
+  const deposit = typeof r.deposit_invoice_id === "string" ? r.deposit_invoice_id : null;
+  return {
+    estimate_id,
+    status: r.status ?? decision,
+    ...(r.job_id ? { job_id: r.job_id } : {}),
+    ...(r.deposit_request ? { deposit_request: r.deposit_request } : {}),
+    ...(deposit
+      ? { deposit_invoice_id: deposit, deposit_note: "Deposit invoice drafted, not sent. send_invoice sends it after the owner's tap." }
+      : {}),
+    ...(decision === "approved" ? { next: "create_job_from_estimate" } : {}),
+  };
 }
 
 const tool: WriteToolModule = {
@@ -25,7 +35,7 @@ const tool: WriteToolModule = {
   name: "record_customer_decision",
   title: "Record the customer's decision",
   description:
-    "Record that the customer approved or declined a sent estimate (told you by text, call or in person). Approving a multi-option estimate needs the chosen option_id. After approval, create_job_from_estimate makes or links the job. Nothing is sent.",
+    "Record that the customer approved or declined a sent estimate (told you by text, call or in person). Approving a multi-option estimate needs the chosen option_id. After approval, create_job_from_estimate makes or links the job. A deposit invoice is drafted but not sent (send it with send_invoice). Nothing is sent.",
   inputShape,
   annotations: DESTRUCTIVE,
   hiddenFrom: ["dovetails-os"],
