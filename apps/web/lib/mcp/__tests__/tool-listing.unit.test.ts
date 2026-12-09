@@ -32,10 +32,10 @@ describe("visibleTools", () => {
     expect(visibleTools("dovetails-os").map((t) => t.name)).toEqual(DOS_TOOLS);
   });
 
-  it("shows other clients every non-hidden tool (no push tool until Task 9), plus every DOS-hidden tool", () => {
+  it("shows other clients every non-hidden tool (including notify_owner), plus every DOS-hidden tool", () => {
     const names = visibleTools("claude").map((t) => t.name);
-    expect(names).not.toContain("notify_owner"); // Task 9 widens its clients
-    expect(names).toHaveLength(30);
+    expect(names).toContain("notify_owner");
+    expect(names).toHaveLength(31);
     expect(names).toEqual(expect.arrayContaining(APPROVAL_TOOLS));
     for (const t of tools.filter((t) => t.hiddenFrom?.includes("dovetails-os"))) expect(names).toContain(t.name);
     for (const t of tools.filter((t) => t.kind !== "push")) {

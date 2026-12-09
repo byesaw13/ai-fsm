@@ -131,16 +131,51 @@ describe.skipIf(!enabled)("notify_owner (ai_fsm_web role)", () => {
     expect(pushed.calls).toHaveLength(0);
   });
 
-  it("rejects a body over 180 characters, a missing message_id and a free url", async () => {
+  it("rejects a body over 180 characters, a bad message_id and an empty body", async () => {
     expect((await call({ ...good, body: "x".repeat(181) })).isError).toBe(true);
     expect((await call({ ...good, message_id: "not-a-uuid" })).isError).toBe(true);
-    expect((await call({ title: good.title, body: good.body })).isError).toBe(true);
+    expect((await call({ title: good.title })).isError).toBe(true);
     expect(pushed.calls).toHaveLength(0);
   });
 
-  it("refuses a connector client such as claude (tool not listed for it), with no push and no audit row", async () => {
+  it("claude client can notify, and the audit row client is claude", async () => {
+    const r = await call({ title: good.title, body: good.body, url: "/jobs" }, "claude");
+    expect(r.isError).toBe(false);
+    expect(r.body.sent).toBeGreaterThanOrEqual(0);
+    expect(pushed.calls).toHaveLength(1);
+    expect(pushed.calls[0].input).toEqual({ title: good.title, body: good.body, url: "/jobs" });
+    const { rows } = await admin.query(
+      `SELECT client FROM audit_log WHERE account_id = $1 AND entity_type = 'owner_push' AND client = 'claude'`,
+      [account],
+    );
+    expect(rows.length).toBeGreaterThan(0);
+  });
+
+  it("url not starting with / is invalid arguments", async () => {
+    const r = await call({ title: good.title, body: good.body, url: "https://evil.example" }, "claude");
+    expect(r.isError).toBe(true);
+    expect(r.body.error).toMatch(/Invalid arguments/);
+    expect(pushed.calls).toHaveLength(0);
+  });
+
+  it("url '//evil.example' is invalid arguments", async () => {
+    const r = await call({ title: good.title, body: good.body, url: "//evil.example" }, "claude");
+    expect(r.isError).toBe(true);
+    expect(r.body.error).toMatch(/Invalid arguments/);
+    expect(pushed.calls).toHaveLength(0);
+  });
+
+  it("no message_id and no url taps '/'; message_id wins over url", async () => {
+    await admin.query("DELETE FROM audit_log WHERE account_id = $1", [account]); // stay under the 3-per-10-minutes cap
+    await call({ title: good.title, body: good.body }, "claude");
+    expect((pushed.calls[0].input as { url: string }).url).toBe("/");
+    await call({ ...good, url: "/jobs" }, "claude");
+    expect((pushed.calls[1].input as { url: string }).url).toBe(`/os?m=${good.message_id}`);
+  });
+
+  it("chatgpt client does not see notify_owner, with no push and no audit row", async () => {
     const before = (await admin.query("SELECT count(*)::int AS n FROM audit_log WHERE account_id = $1 AND entity_type = 'owner_push'", [account])).rows[0].n;
-    const r = await call(good, "claude");
+    const r = await call(good, "chatgpt");
     expect(r.isError).toBe(true);
     expect(r.body.error).toMatch(/notify_owner/) /* not listed for this client */;
     expect(pushed.calls).toHaveLength(0);
@@ -173,7 +208,7 @@ describe.skipIf(!enabled)("notify_owner (ai_fsm_web role)", () => {
     expect(pushed.calls).toHaveLength(0);
   });
 
-  it("is not listed for a connector client", async () => {
+  it("is listed for dovetails-os and claude but not chatgpt", async () => {
     const list = async (client?: string) => {
       const headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` };
       if (client) headers["x-mcp-client"] = client;
@@ -186,6 +221,7 @@ describe.skipIf(!enabled)("notify_owner (ai_fsm_web role)", () => {
       }
     };
     expect(await list()).toContain("notify_owner");
-    expect(await list("claude")).not.toContain("notify_owner");
+    expect(await list("claude")).toContain("notify_owner");
+    expect(await list("chatgpt")).not.toContain("notify_owner");
   });
 });
