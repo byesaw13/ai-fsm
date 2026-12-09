@@ -1,7 +1,7 @@
 # TASK-267: Full connector access, with owner approval for risky actions
 
 Status:
-In Progress
+In Progress (phase 1 live 2026-12-09, #811 and #812, main 39716039; phase 2 brains in progress)
 
 Epic:
 EPIC-005 Platform & Delivery
