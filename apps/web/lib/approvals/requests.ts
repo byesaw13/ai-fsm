@@ -34,8 +34,14 @@ export interface ApprovalRow {
 export const NOT_FOUND = "Approval request not found";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** The public columns (never code_hash or input). Timestamps as ISO strings. */
-export const ROW_COLUMNS = `id, status, tool_name, summary_title, summary_body, risk, entity_type, entity_id,
+/**
+ * The public columns (never code_hash or input). Timestamps as ISO strings.
+ * Expiry is lazy (persisted only when someone tries to approve), so a pending
+ * or locked row past expires_at is reported here as "expired".
+ */
+export const ROW_COLUMNS = `id,
+  CASE WHEN status IN ('pending', 'locked') AND expires_at <= now() THEN 'expired' ELSE status END AS status,
+  tool_name, summary_title, summary_body, risk, entity_type, entity_id,
   to_json(expires_at) #>> '{}' AS expires_at, to_json(created_at) #>> '{}' AS created_at,
   requested_by_client, decided_via, error, result`;
 
@@ -118,12 +124,13 @@ export async function createApprovalRequest(
   return { approval_id: row.id, status: "awaiting_approval", summary: summary.title, expires_at: row.expires_at };
 }
 
-/** This account's requests, newest first (at most 100), optionally by status. */
+/** This account's requests, newest first (at most 100), optionally by (effective) status. */
 export async function listApprovals(session: AuthSession, status?: string): Promise<ApprovalRow[]> {
   return withDbSession(session, async (db) => {
     const { rows } = await db.query<ApprovalRow & Record<string, unknown>>(
       `SELECT ${ROW_COLUMNS} FROM approval_requests
-        WHERE account_id = $1 AND ($2::text IS NULL OR status = $2)
+        WHERE account_id = $1 AND ($2::text IS NULL
+          OR CASE WHEN status IN ('pending', 'locked') AND expires_at <= now() THEN 'expired' ELSE status END = $2)
         ORDER BY created_at DESC LIMIT 100`,
       [session.accountId, status ?? null],
     );
