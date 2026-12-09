@@ -1,6 +1,6 @@
 /**
  * Integration test for notify_owner (TASK-263). Calls /api/mcp as an MCP client
- * with the service token. Push sending is stubbed (no real web-push); the stub
+ * with the service token (DovetailsOS) or a faked OAuth token (other apps). Push sending is stubbed (no real web-push); the stub
  * records which user ids the tool targeted, so the test proves owner-only
  * recipients. Runs as the restricted ai_fsm_web role.
  *
@@ -27,6 +27,16 @@ vi.mock("../../push/send", () => ({
   },
 }));
 
+// The service token is DovetailsOS only; other apps arrive with OAuth tokens.
+// "Bearer test-oauth:<client>" stands in for an app's verified access token.
+vi.mock("../access-token", () => ({
+  verifyAccessToken: async (token: string, traceId: string) => {
+    if (!token.startsWith("test-oauth:")) return null;
+    const { resolveServiceOwner } = await import("../../auth/service-token");
+    return { ...(await resolveServiceOwner(traceId)), client: token.slice("test-oauth:".length) };
+  },
+}));
+
 import { POST as MCP_POST } from "../../../app/api/mcp/route";
 import { getPool } from "../../db";
 
@@ -40,9 +50,14 @@ const TOKEN = "notify-owner-integration-token-0123456789";
 const mcpFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> =>
   MCP_POST(new Request(input, init));
 
+/** Auth headers for `client`: the service token for DovetailsOS, a (faked) OAuth token for any other app. */
+function authFor(client?: string): Record<string, string> {
+  if (!client || client === "dovetails-os") return { authorization: `Bearer ${TOKEN}` };
+  return { authorization: `Bearer test-oauth:${client}` };
+}
+
 async function call(args: Record<string, unknown>, client?: string) {
-  const headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` };
-  if (client) headers["x-mcp-client"] = client;
+  const headers = authFor(client);
   const c = new Client({ name: "notify-it", version: "0.0.0" });
   await c.connect(new StreamableHTTPClientTransport(new URL(URL_MCP), { fetch: mcpFetch, requestInit: { headers } }));
   try {
@@ -217,8 +232,7 @@ describe.skipIf(!enabled)("notify_owner (ai_fsm_web role)", () => {
 
   it("is listed for dovetails-os and claude but not chatgpt", async () => {
     const list = async (client?: string) => {
-      const headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` };
-      if (client) headers["x-mcp-client"] = client;
+      const headers = authFor(client);
       const c = new Client({ name: "list-it", version: "0.0.0" });
       await c.connect(new StreamableHTTPClientTransport(new URL(URL_MCP), { fetch: mcpFetch, requestInit: { headers } }));
       try {

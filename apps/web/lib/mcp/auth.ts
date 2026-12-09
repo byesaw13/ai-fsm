@@ -48,8 +48,8 @@ export async function authenticateMcp(
       );
       return unavailable("SERVICE_AUTH_MISCONFIGURED", "Service authentication is misconfigured", traceId);
     }
-    // Null here means the x-mcp-client header was invalid. The service
-    // secret never goes on to the OAuth verifier.
+    // Null here means x-mcp-client named anything but dovetails-os. The
+    // service secret never goes on to the OAuth verifier.
     if (!session) return unauthorized(req, traceId);
   } else {
     try {

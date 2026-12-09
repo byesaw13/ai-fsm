@@ -38,6 +38,15 @@ vi.mock("next/headers", () => ({
   }),
   headers: async () => new Headers(),
 }));
+// The service token is DovetailsOS only; other apps arrive with OAuth tokens.
+// "Bearer test-oauth:<client>" stands in for an app's verified access token.
+vi.mock("../access-token", () => ({
+  verifyAccessToken: async (token: string, traceId: string) => {
+    if (!token.startsWith("test-oauth:")) return null;
+    const { resolveServiceOwner } = await import("../../auth/service-token");
+    return { ...(await resolveServiceOwner(traceId)), client: token.slice("test-oauth:".length) };
+  },
+}));
 // Owner pushes are captured, not sent: the approval code is only in the push.
 const pushed = vi.hoisted(() => ({ calls: [] as Array<{ userIds: string[]; input: any }> }));
 vi.mock("../../push/send", async (importOriginal) => ({
@@ -201,12 +210,18 @@ async function loopbackFetch(input: string | URL | Request, init?: RequestInit):
 const mcpFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> =>
   MCP_POST(new Request(input, init));
 
+/** Auth headers for `client`: the service token for DovetailsOS, a (faked) OAuth token for any other app. */
+function authFor(client?: string): Record<string, string> {
+  if (!client || client === "dovetails-os") return { authorization: `Bearer ${TOKEN}` };
+  return { authorization: `Bearer test-oauth:${client}` };
+}
+
 async function connect(clientName: string) {
   const client = new Client({ name: "write-it", version: "0.0.0" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(URL_MCP), {
       fetch: mcpFetch,
-      requestInit: { headers: { authorization: `Bearer ${TOKEN}`, "x-mcp-client": clientName } },
+      requestInit: { headers: authFor(clientName) },
     }),
   );
   return client;

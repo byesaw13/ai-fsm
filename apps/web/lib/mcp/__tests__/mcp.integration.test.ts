@@ -299,9 +299,25 @@ describe.skipIf(!enabled)("/api/mcp as the restricted ai_fsm_web role", () => {
     expect(ok.session.traceId).toMatch(/^[0-9a-f-]{36}$/);
 
     const named = await authenticateMcp(
-      new Request(URL_MCP, { headers: { ...auth, "x-mcp-client": "claude-code" } }),
+      new Request(URL_MCP, { headers: { ...auth, "x-mcp-client": "dovetails-os" } }),
     );
-    expect((named as Exclude<typeof named, Response>).client).toBe("claude-code");
+    expect((named as Exclude<typeof named, Response>).client).toBe("dovetails-os");
+  });
+
+  it("service token claiming another client (claude): 401, never reaches the OAuth verifier", async () => {
+    verifyAccessToken.mockClear();
+    const res = await POST(rpc({ ...auth, "x-mcp-client": "claude" }));
+    expect(res.status).toBe(401);
+    expect(verifyAccessToken).not.toHaveBeenCalled();
+  });
+
+  it("service token with x-mcp-client dovetails-os lists exactly the 27 DovetailsOS tools", async () => {
+    const client = await connect({ ...auth, "x-mcp-client": "dovetails-os" });
+    try {
+      expect((await client.listTools()).tools).toHaveLength(27);
+    } finally {
+      await client.close();
+    }
   });
 
   it("lists the 19 read tools (readOnlyHint), 7 write tools (destructiveHint) and notify_owner", async () => {
