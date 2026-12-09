@@ -84,8 +84,8 @@ export const PATCH = withRole(["owner", "admin"], async (request: NextRequest, s
   try {
     await client.query("BEGIN");
     await client.query(
-      `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true), set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role]
+      `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true), set_config('app.current_role', $3, true), set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""]
     );
 
     const before = await client.query(`SELECT * FROM properties WHERE id = $1 AND account_id = $2`, [id, session.accountId]);

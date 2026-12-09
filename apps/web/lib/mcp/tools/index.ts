@@ -22,10 +22,19 @@ import listApprovalRequests from "./list-approval-requests";
 import getApprovalStatus from "./get-approval-status";
 import listCommitments from "./list-commitments";
 import listInvoices from "./list-invoices";
+import listJobs from "./list-jobs";
+import listPropertyNotes from "./list-property-notes";
 import createCommitment from "./write/create-commitment";
 import createClient from "./write/create-client";
 import createProperty from "./write/create-property";
 import updateClient from "./write/update-client";
+import createJob from "./write/create-job";
+import updateJob from "./write/update-job";
+import changeJobStatus from "./write/change-job-status";
+import archiveJob from "./write/archive-job";
+import mergeJobs from "./write/merge-jobs";
+import updateProperty from "./write/update-property";
+import managePropertyContact from "./write/manage-property-contact";
 import createDraftEstimate from "./write/create-draft-estimate";
 import updateEstimateLines from "./write/update-estimate-lines";
 import setOwnerAdjustment from "./write/set-owner-adjustment";
@@ -83,6 +92,8 @@ export const readTools: ToolModule[] = [
   getApprovalStatus,
   listCommitments,
   listInvoices,
+  listJobs,
+  listPropertyNotes,
   listExpenses,
   getExpense,
 ];
@@ -102,6 +113,13 @@ export const writeTools: WriteToolModule[] = [
   createClient,
   createProperty,
   updateClient,
+  createJob,
+  updateJob,
+  changeJobStatus,
+  archiveJob,
+  mergeJobs,
+  updateProperty,
+  managePropertyContact,
   createInvoice,
   createDepositInvoice,
   createProgressInvoice,

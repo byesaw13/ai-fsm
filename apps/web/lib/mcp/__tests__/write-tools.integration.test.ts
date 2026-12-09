@@ -127,6 +127,14 @@ import { POST as CLIENTS_POST } from "../../../app/api/v1/clients/route";
 import { GET as CLIENT_GET, PATCH as CLIENT_PATCH } from "../../../app/api/v1/clients/[id]/route";
 import { GET as PROPERTIES_GET, POST as PROPERTIES_POST } from "../../../app/api/v1/properties/route";
 import { POST as PROPERTY_CONTACTS_POST } from "../../../app/api/v1/properties/[id]/contacts/route";
+import { PATCH as PROPERTY_CONTACT_PATCH, DELETE as PROPERTY_CONTACT_DELETE } from "../../../app/api/v1/properties/[id]/contacts/[contactId]/route";
+import { PATCH as PROPERTY_PATCH } from "../../../app/api/v1/properties/[id]/route";
+import { POST as JOBS_POST } from "../../../app/api/v1/jobs/route";
+import { PATCH as JOB_PATCH } from "../../../app/api/v1/jobs/[id]/route";
+import { POST as JOB_TRANSITION_POST } from "../../../app/api/v1/jobs/[id]/transition/route";
+import { POST as JOB_ARCHIVE_POST } from "../../../app/api/v1/jobs/[id]/archive/route";
+import { POST as JOB_MERGE_POST } from "../../../app/api/v1/jobs/[id]/merge/route";
+import { MOVED_BY_ENTITY, MOVED_BY_JOB_ID, MOVED_WITH_RULES } from "../../jobs/merge";
 import { GET as APPROVALS_GET } from "../../../app/api/v1/approvals/route";
 import { GET as APPROVAL_GET } from "../../../app/api/v1/approvals/[id]/route";
 import { POST as APPROVE_POST } from "../../../app/api/v1/approvals/[id]/approve/route";
@@ -182,6 +190,14 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ["GET", /^\/api\/v1\/properties$/, PROPERTIES_GET],
   ["POST", /^\/api\/v1\/properties$/, PROPERTIES_POST],
   ["POST", /^\/api\/v1\/properties\/[^/]+\/contacts$/, PROPERTY_CONTACTS_POST],
+  ["PATCH", /^\/api\/v1\/properties\/[^/]+\/contacts\/[^/]+$/, PROPERTY_CONTACT_PATCH],
+  ["DELETE", /^\/api\/v1\/properties\/[^/]+\/contacts\/[^/]+$/, PROPERTY_CONTACT_DELETE],
+  ["PATCH", /^\/api\/v1\/properties\/[^/]+$/, PROPERTY_PATCH],
+  ["POST", /^\/api\/v1\/jobs$/, JOBS_POST],
+  ["PATCH", /^\/api\/v1\/jobs\/[^/]+$/, JOB_PATCH],
+  ["POST", /^\/api\/v1\/jobs\/[^/]+\/transition$/, JOB_TRANSITION_POST],
+  ["POST", /^\/api\/v1\/jobs\/[^/]+\/archive$/, JOB_ARCHIVE_POST],
+  ["POST", /^\/api\/v1\/jobs\/[^/]+\/merge$/, JOB_MERGE_POST],
   ["GET", /^\/api\/v1\/approvals$/, APPROVALS_GET],
   ["GET", /^\/api\/v1\/approvals\/[^/]+$/, APPROVAL_GET],
   ["POST", /^\/api\/v1\/approvals\/[^/]+\/approve$/, APPROVE_POST],
@@ -1070,6 +1086,194 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     expect(invRows[0]).toEqual({ billing_context: "realtor_sponsored", property_id: pid });
   });
 
+  // === Job and property cleanup (TASK-269, phase 3a) ===
+  describe("job and property cleanup", () => {
+    const k: Record<string, string> = {};
+    const newJob = (title: string, status = "draft") =>
+      one(
+        "INSERT INTO jobs (account_id, client_id, property_id, title, status, created_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+        [accountA, k.karen, null, title, status, ownerA],
+      );
+
+    // These tests file several approvals; keep the suite under the per-hour
+    // cap (MAX_REQUESTS_PER_HOUR) by moving earlier requests out of the window.
+    const clearHourWindow = () =>
+      admin.query("UPDATE approval_requests SET created_at = created_at - interval '2 hours' WHERE account_id = $1", [accountA]);
+    afterAll(clearHourWindow);
+
+    beforeAll(async () => {
+      await clearHourWindow();
+      k.karen = await one("INSERT INTO clients (account_id, name, relationship_type) VALUES ($1, 'Kara Cleanup', 'realtor') RETURNING id", [accountA]);
+      k.bob = await one("INSERT INTO clients (account_id, name) VALUES ($1, 'Bob Other') RETURNING id", [accountA]);
+      k.prop = await one("INSERT INTO properties (account_id, client_id, address) VALUES ($1, $2, '30 Kendall Pond Rd #52') RETURNING id", [accountA, k.karen]);
+    });
+
+    it("every table with a job_id column is moved by merge", async () => {
+      const { rows } = await admin.query<{ table_name: string }>(
+        "SELECT DISTINCT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'job_id' AND table_name IN (SELECT table_name FROM information_schema.tables WHERE table_type = 'BASE TABLE')",
+      );
+      expect(rows.map((r) => r.table_name).sort()).toEqual([...MOVED_BY_JOB_ID, ...MOVED_WITH_RULES].sort());
+      expect(MOVED_BY_ENTITY).toContain("action_items");
+    });
+
+    it("create_job, update_job (title and property), list_jobs and change_job_status, all audited", async () => {
+      const made = await call("create_job", { client_id: k.karen, title: "SMS Inquiry" });
+      expect(made.isError, JSON.stringify(made.body)).toBe(false);
+      const id = made.body.job_id;
+      const upd = await call("update_job", { job_id: id, title: "Gutter clean", property_id: k.prop });
+      expect(upd.body.changed.map((c: any) => c.field)).toContain("title");
+      expect((await admin.query("SELECT property_id FROM jobs WHERE id = $1", [id])).rows[0].property_id).toBe(k.prop);
+      const listed = await call("list_jobs", { client_id: k.karen });
+      expect(listed.body.jobs.find((j: any) => j.id === id)).toMatchObject({ title: "Gutter clean", address: "30 Kendall Pond Rd #52", status: "draft" });
+      const moved = await call("change_job_status", { job_id: id, status: "scheduled" });
+      expect(moved.isError, JSON.stringify(moved.body)).toBe(false);
+      expect(moved.body.status).toBe("scheduled");
+      expectAttributed(await auditRows("job", id));
+    });
+
+    it("archive_job archives a draft after a code approval, refuses one with a booked visit, and restores to draft", async () => {
+      const draft = await newJob("Insulate exposed pipes");
+      const r = await call("archive_job", { job_id: draft, reason: "duplicate" });
+      expect(r.body).toMatchObject({ status: "awaiting_approval", summary: "Archive job: Insulate exposed pipes" });
+      expect((await admin.query("SELECT status FROM jobs WHERE id = $1", [draft])).rows[0].status).toBe("draft");
+      const ok = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+      expect(ok.isError, JSON.stringify(ok.body)).toBe(false);
+      expect((await admin.query("SELECT status FROM jobs WHERE id = $1", [draft])).rows[0].status).toBe("cancelled");
+      expect(((await call("list_jobs", { client_id: k.karen })).body.jobs as any[]).some((j) => j.id === draft)).toBe(false);
+      expect((await call("change_job_status", { job_id: draft, status: "draft" })).body.status).toBe("draft");
+
+      const booked = await newJob("Booked", "scheduled");
+      await admin.query(
+        "INSERT INTO visits (account_id, job_id, visit_type, status, scheduled_start, scheduled_end) VALUES ($1, $2, 'sales_walkthrough', 'scheduled', now() + interval '2 days', now() + interval '2 days 2 hours')",
+        [accountA, booked],
+      );
+      const refused = await call("archive_job", { job_id: booked, reason: "test" });
+      expect(refused.isError).toBe(true);
+      expect(refused.body.error).toMatch(/still has a visit booked/);
+    });
+
+    it("merge_jobs moves texts, visits, receipts, commitments and invoices to the kept job and archives the duplicates", async () => {
+      const keep = await newJob("Insulate exposed pipes", "quoted");
+      const dupA = await newJob("Insulate exposed pipes");
+      const dupB = await newJob("SMS Inquiry");
+      await admin.query(
+        "INSERT INTO communications_log (account_id, job_id, client_id, channel, direction, outcome) VALUES ($1, $2, $3, 'sms', 'inbound', 'received'), ($1, $4, $3, 'sms', 'inbound', 'received')",
+        [accountA, dupA, k.karen, dupB],
+      );
+      await admin.query(
+        "INSERT INTO visits (account_id, job_id, visit_type, status, scheduled_start, scheduled_end) VALUES ($1, $2, 'sales_walkthrough', 'scheduled', now() + interval '3 days', now() + interval '3 days 1 hour')",
+        [accountA, dupA],
+      );
+      const exp = await one(
+        "INSERT INTO expenses (account_id, job_id, vendor_name, category, amount_cents, expense_date, created_by) VALUES ($1, $2, 'Home Depot', 'materials', 2599, '2026-12-08', $3) RETURNING id",
+        [accountA, dupB, ownerA],
+      );
+      const act = await one(
+        "INSERT INTO action_items (account_id, entity_type, entity_id, action_type, title) VALUES ($1, 'job', $2, 'commitment', 'Call Kara back') RETURNING id",
+        [accountA, dupB],
+      );
+
+      const r = await call("merge_jobs", { keep_job_id: keep, duplicate_job_ids: [dupA, dupB] });
+      expect(r.isError, JSON.stringify(r.body)).toBe(false);
+      expect(r.body).toMatchObject({ status: "awaiting_approval", summary: "Merge 2 jobs into Insulate exposed pipes" });
+      const filed = (await admin.query("SELECT summary_body, risk FROM approval_requests WHERE id = $1", [r.body.approval_id])).rows[0];
+      expect(filed).toEqual({
+        risk: "delete",
+        summary_body: "Kara Cleanup: Insulate exposed pipes, SMS Inquiry → moves 1 visit, 2 texts, 1 expense; duplicates archived",
+      });
+
+      const ok = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+      expect(ok.isError, JSON.stringify(ok.body)).toBe(false);
+      const where = async (sql: string, id: string) => (await admin.query(sql, [id])).rows[0];
+      expect(Number((await admin.query("SELECT count(*) FROM communications_log WHERE job_id = $1", [keep])).rows[0].count)).toBe(2);
+      expect(Number((await admin.query("SELECT count(*) FROM visits WHERE job_id = $1", [keep])).rows[0].count)).toBe(1);
+      expect((await where("SELECT job_id FROM expenses WHERE id = $1", exp)).job_id).toBe(keep);
+      expect((await where("SELECT entity_id FROM action_items WHERE id = $1", act)).entity_id).toBe(keep);
+      const st = (await admin.query("SELECT id, status FROM jobs WHERE id = ANY($1::uuid[])", [[keep, dupA, dupB]])).rows;
+      expect(Object.fromEntries(st.map((x: any) => [x.id, x.status]))).toEqual({ [keep]: "quoted", [dupA]: "cancelled", [dupB]: "cancelled" });
+      const audits = await auditRows("job", dupA);
+      expect(audits.at(-1)?.new_value).toMatchObject({ status: "cancelled", merged_into: keep });
+      expectAttributed(audits.slice(-1));
+    });
+
+    it("merge_jobs refuses another customer's job, and two open invoices on the merged job", async () => {
+      const keep = await newJob("Deck repair");
+      const other = await one(
+        "INSERT INTO jobs (account_id, client_id, title, created_by) VALUES ($1, $2, 'Bob job', $3) RETURNING id",
+        [accountA, k.bob, ownerA],
+      );
+      const cross = await call("merge_jobs", { keep_job_id: keep, duplicate_job_ids: [other] });
+      expect(cross.isError).toBe(true);
+      expect(cross.body.error).toMatch(/different customer/);
+
+      const dup = await newJob("Deck repair");
+      for (const [job, n] of [[keep, "INV-T269A"], [dup, "INV-T269B"]]) {
+        await admin.query(
+          "INSERT INTO invoices (account_id, client_id, job_id, invoice_number, created_by, invoice_kind, status) VALUES ($1, $2, $3, $4, $5, 'standard', 'draft')",
+          [accountA, k.karen, job, n, ownerA],
+        );
+      }
+      const out = await call("merge_jobs", { keep_job_id: keep, duplicate_job_ids: [dup] });
+      expect(out.isError, JSON.stringify(out.body)).toBe(true);
+      expect(out.body.error).toMatch(/2 open invoices \(INV-T269A, INV-T269B\)/);
+      expect((await admin.query("SELECT status FROM jobs WHERE id = $1", [dup])).rows[0].status).toBe("draft");
+    });
+
+    it("merge_jobs moves one link when two duplicates link the same document or item", async () => {
+      const keep = await newJob("Shed");
+      const dupA = await newJob("Shed");
+      const dupB = await newJob("Shed");
+      for (const d of [dupA, dupB]) {
+        await admin.query(
+          "INSERT INTO document_links (account_id, entity_type, entity_id, paperless_doc_id, created_by) VALUES ($1, 'job', $2, 4242, $3)",
+          [accountA, d, ownerA],
+        );
+        await admin.query(
+          "INSERT INTO asset_links (account_id, entity_type, entity_id, homebox_item_id, created_by) VALUES ($1, 'job', $2, 'hb-ladder', $3)",
+          [accountA, d, ownerA],
+        );
+      }
+      const r = await call("merge_jobs", { keep_job_id: keep, duplicate_job_ids: [dupA, dupB] });
+      const ok = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+      expect(ok.isError, JSON.stringify(ok.body)).toBe(false);
+      expect(ok.body.approval?.status ?? ok.body.status, JSON.stringify(ok.body)).toBe("approved");
+      for (const t of ["document_links", "asset_links"]) {
+        const n = Number((await admin.query(`SELECT count(*) FROM ${t} WHERE entity_type = 'job' AND entity_id = $1`, [keep])).rows[0].count);
+        expect(n, t).toBe(1);
+      }
+    });
+
+    it("a merge whose jobs changed after the request is refused at approval", async () => {
+      const keep = await newJob("Fence");
+      const dup = await newJob("Fence");
+      const r = await call("merge_jobs", { keep_job_id: keep, duplicate_job_ids: [dup] });
+      await admin.query(
+        "INSERT INTO visits (account_id, job_id, visit_type, status, scheduled_start, scheduled_end) VALUES ($1, $2, 'sales_walkthrough', 'scheduled', now() + interval '5 days', now() + interval '5 days 1 hour')",
+        [accountA, dup],
+      );
+      const out = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+      expect(out.isError).toBe(true);
+      expect(out.body.error).toBe("It changed since the request; ask again");
+      expect((await admin.query("SELECT status FROM jobs WHERE id = $1", [dup])).rows[0].status).toBe("draft");
+    });
+
+    it("update_property fills the town, manage_property_contact adds and removes the seller, list_property_notes reads notes", async () => {
+      const upd = await call("update_property", { property_id: k.prop, city: "Derry", state: "NH" });
+      expect(upd.body.changed).toEqual([
+        { field: "city", from: null, to: "Derry" },
+        { field: "state", from: null, to: "NH" },
+      ]);
+      expectAttributed(await auditRows("property", k.prop));
+      const add = await call("manage_property_contact", { property_id: k.prop, action: "add", role: "owner", external_name: "Sam Seller" });
+      expect(add.isError, JSON.stringify(add.body)).toBe(false);
+      const rem = await call("manage_property_contact", { property_id: k.prop, action: "remove", role: "owner" });
+      expect(rem.body).toMatchObject({ removed: true, contact_id: add.body.contact_id });
+      await call("add_note", { property_id: k.prop, body: "Lockbox code is with Kara." });
+      const notes = await call("list_property_notes", { property_id: k.prop });
+      expect(notes.body.notes[0]).toMatchObject({ body: "Lockbox code is with Kara.", source: "office" });
+    });
+  });
+
   // === Invoice and payment tools (TASK-267, task 11) ===
   // Invoice ids by role, filled as the tests below create them.
   const inv: Record<string, string> = {};
@@ -1593,7 +1797,7 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       });
       const id = created.body.expense.id;
       const r = await call("delete_expense", { expense_id: id });
-      expect(r.isError).toBe(false);
+      expect(r.isError, JSON.stringify(r.body)).toBe(false);
       Object.assign(beforeRoute, {
         path: new RegExp(`^/api/v1/expenses/${id}$`),
         fn: () => admin.query("UPDATE expenses SET amount_cents = 2999, updated_at = now() + interval '1 second' WHERE id = $1", [id]),
