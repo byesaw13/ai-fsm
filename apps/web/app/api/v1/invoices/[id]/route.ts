@@ -300,7 +300,7 @@ export const DELETE = withRole(["owner"], async (request, session) => {
 
   try {
     await withInvoiceContext(session, async (client) => {
-      await enforceRevision(expected, () => invoiceRevision(client, session.accountId, id, true));
+      await enforceRevision(expected, () => invoiceRevision(client, session.accountId, id, "update"));
       const existing = await client.query<{
         id: string;
         status: string;

@@ -77,11 +77,29 @@ vi.mock("../../sms/gateway", async (importOriginal) => ({
 }));
 // lib/invoices/send.ts logs through the bare pool (no account session), which
 // the restricted ai_fsm_web role refuses under RLS; record it here instead.
+// With realLog.pool set, the row is also really inserted, on another
+// connection (as the bare pool does in production), so its client_id FK check
+// meets any lock the send transaction holds on the client row. A 3 s
+// statement_timeout turns a self-wait into a failure instead of a hang.
+const realLog = vi.hoisted(() => ({ pool: null as null | { connect(): Promise<any> } }));
 vi.mock("../../communications-log", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../communications-log")>()),
-  logCommunication: async (opts: { channel: string; outcome: string }) => {
+  logCommunication: async (opts: { accountId: string; channel: string; direction: string; outcome: string; clientId?: string | null; bodyPreview?: string | null }) => {
     delivery.logged.push(`${opts.channel}:${opts.outcome}`);
-    return null;
+    if (!realLog.pool) return null;
+    const db = await realLog.pool.connect();
+    try {
+      await db.query("SET statement_timeout = 3000");
+      const { rows } = await db.query(
+        `INSERT INTO communications_log (account_id, channel, direction, outcome, client_id, body_preview)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+        [opts.accountId, opts.channel, opts.direction, opts.outcome, opts.clientId ?? null, opts.bodyPreview ?? null],
+      );
+      return rows[0].id as string;
+    } finally {
+      await db.query("RESET statement_timeout").catch(() => {});
+      db.release();
+    }
   },
 }));
 vi.mock("../../pdf/load", async (importOriginal) => ({
@@ -1346,6 +1364,34 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       }
     });
 
+    it("an approved send logs the email on another connection without waiting on its own client-row lock", async () => {
+      const lou = await one(
+        "INSERT INTO clients (account_id, name, email) VALUES ($1, 'Lou Lock', 'lou@example.test') RETURNING id",
+        [accountA],
+      );
+      const created = await call("create_invoice", { client_id: lou, line_items: [line("Railing", 45000)] });
+      const id = created.body.invoice.id;
+      inv.logged = id;
+      const r = await call("send_invoice", { invoice_id: id });
+      expect(r.isError).toBe(false);
+      realLog.pool = admin;
+      const started = Date.now();
+      try {
+        const out = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+        expect(out.body.approval).toMatchObject({ status: "approved", error: null });
+      } finally {
+        realLog.pool = null;
+      }
+      expect(Date.now() - started).toBeLessThan(3000);
+      expect(delivery.emails.at(-1)?.to).toBe("lou@example.test");
+      expect((await invoiceRow(id)).status).toBe("sent");
+      const logged = await admin.query(
+        "SELECT channel, outcome FROM communications_log WHERE account_id = $1 AND client_id = $2",
+        [accountA, lou],
+      );
+      expect(logged.rows).toEqual([{ channel: "email", outcome: "sent" }]);
+    }, 15000);
+
     it("send_invoice shows the service-minimum total the send will bill", async () => {
       const { rows } = await admin.query(
         "SELECT minimum_service_fee_cents FROM business_pricing_settings WHERE account_id = $1",
@@ -1486,7 +1532,9 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     expect(internalCalls.length).toBeGreaterThan(8);
     const sends = internalCalls.filter((c) => /send|sms|email|portal|outbox/.test(c.path));
     // inv.raced reached the route after approval and was refused there (409, nothing sent).
-    expect(sends.map((c) => c.path)).toEqual([`/api/v1/invoices/${inv.sent}/send`, `/api/v1/invoices/${inv.raced}/send`]);
+    expect(sends.map((c) => c.path)).toEqual([
+      `/api/v1/invoices/${inv.sent}/send`, `/api/v1/invoices/${inv.raced}/send`, `/api/v1/invoices/${inv.logged}/send`,
+    ]);
     for (const c of internalCalls) {
       expect(c.client).toBe(CLIENT);
       expect(c.path).toMatch(/^\/api\/v1\//);

@@ -34,7 +34,10 @@ export interface SendInvoiceResult {
  * means the client was not contacted.
  *
  * `expectedRevision` (set only for an owner-approved MCP send, see
- * lib/approvals/revision.ts): lock the invoice and client rows first, and
+ * lib/approvals/revision.ts): lock the invoice and client rows first
+ * (FOR NO KEY UPDATE: it blocks edits, but logCommunication's insert on
+ * another connection references the client row and must not wait on this
+ * transaction, which awaits it; FOR UPDATE would hang every approved send), and
  * send only if the send is still the one approved (same revision, from
  * lib/invoices/send-revision.ts); otherwise 409 and nobody is contacted. The
  * rows read below are then the locked ones, so the recipient is the approved one.
@@ -49,7 +52,7 @@ export async function sendInvoice(
       const locked = await client.query(
         `SELECT 1 FROM invoices i JOIN clients c ON c.id = i.client_id
           WHERE i.id = $1 AND i.account_id = $2
-          FOR UPDATE OF i, c`,
+          FOR NO KEY UPDATE OF i, c`,
         [id, session.accountId]
       );
       if (!locked.rowCount) return { status: 404 };

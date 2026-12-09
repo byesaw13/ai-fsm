@@ -119,7 +119,7 @@ export const PATCH = withRole(["owner", "admin"], async (request: NextRequest, s
               set_config('app.client', $4, true)`,
       [session.userId, session.accountId, session.role, session.client ?? ""]
     );
-    await enforceRevision(expectedRevision(request), () => pricingSettingsRevision(client, session.accountId, true));
+    await enforceRevision(expectedRevision(request), () => pricingSettingsRevision(client, session.accountId, "no key update"));
 
     const current = await loadPricingSettings(client, session.accountId);
     const next = {

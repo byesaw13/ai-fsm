@@ -293,7 +293,7 @@ export const DELETE = withRole(["owner", "admin"], async (request, session) => {
 
   try {
     await withExpenseContext(session, async (client) => {
-      await enforceRevision(expected, () => expenseRevision(client, session.accountId, id, true));
+      await enforceRevision(expected, () => expenseRevision(client, session.accountId, id, "update"));
       const existing = await client.query<{ id: string; vendor_name: string }>(
         `SELECT id, vendor_name FROM expenses WHERE id = $1 AND account_id = $2`,
         [id, session.accountId]

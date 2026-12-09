@@ -70,7 +70,7 @@ export const PATCH = withRole(["owner"], async (request: NextRequest, session: A
 
   try {
     const result = await withDbSession(session, async (client) => {
-      await enforceRevision(expected, () => priceBookRevision(client, id, true));
+      await enforceRevision(expected, () => priceBookRevision(client, id, "no key update"));
       const { rows: before } = await client.query<Record<string, unknown>>(
         `SELECT * FROM price_book WHERE id = $1 FOR UPDATE`,
         [id],

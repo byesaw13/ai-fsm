@@ -6,8 +6,7 @@
  * executor also sends the approved revision to the mutation route
  * (x-expected-revision); the route recomputes the same revision, with the
  * same shared function, inside its own transaction after locking the rows
- * (SELECT … FOR UPDATE), and refuses with 409 before doing anything if it
- * differs. Routes ignore the precondition when the header is absent, so app
+ * (see RowLock), and refuses with 409 before doing anything if it differs. Routes ignore the precondition when the header is absent, so app
  * users are unaffected.
  */
 import { NextResponse } from "next/server";
@@ -54,48 +53,57 @@ export function revisionConflictResponse(traceId: string) {
   return NextResponse.json({ error: { code: "CONFLICT", message: CHANGED, traceId } }, { status: 409 });
 }
 
-const lock = (forUpdate: boolean) => (forUpdate ? " FOR UPDATE" : "");
+/**
+ * The row lock a route takes while it checks and acts. A delete takes
+ * FOR UPDATE (the DELETE needs it anyway). An update takes FOR NO KEY UPDATE:
+ * it still blocks concurrent edits, but lets other connections insert rows
+ * that reference this one (their FK check takes FOR KEY SHARE), so a route
+ * that awaits such an insert elsewhere while holding the lock cannot wait on
+ * itself.
+ */
+export type RowLock = "update" | "no key update";
+const lock = (mode?: RowLock) => (mode ? ` FOR ${mode.toUpperCase()}` : "");
 
 /** One revision per entity, read by the tool at filing/approval and by the route under its lock. Undefined = not found. */
-export async function invoiceRevision(db: Querier, accountId: string, id: string, forUpdate = false) {
+export async function invoiceRevision(db: Querier, accountId: string, id: string, mode?: RowLock) {
   const { rows } = await db.query(
-    `SELECT to_json(updated_at) #>> '{}' AS revision FROM invoices WHERE id = $1 AND account_id = $2${lock(forUpdate)}`,
+    `SELECT to_json(updated_at) #>> '{}' AS revision FROM invoices WHERE id = $1 AND account_id = $2${lock(mode)}`,
     [id, accountId],
   );
   return rows[0] ? ((rows[0].revision as string | null) ?? null) : undefined;
 }
 
 /** Payments have no updated_at: the revision also covers status and amount. */
-export async function paymentRevision(db: Querier, accountId: string, id: string, forUpdate = false) {
+export async function paymentRevision(db: Querier, accountId: string, id: string, mode?: RowLock) {
   const { rows } = await db.query(
     `SELECT concat_ws('|', to_json(created_at) #>> '{}', status, amount_cents) AS revision
-       FROM payments WHERE id = $1 AND account_id = $2${lock(forUpdate)}`,
+       FROM payments WHERE id = $1 AND account_id = $2${lock(mode)}`,
     [id, accountId],
   );
   return rows[0] ? (rows[0].revision as string) : undefined;
 }
 
-export async function expenseRevision(db: Querier, accountId: string, id: string, forUpdate = false) {
+export async function expenseRevision(db: Querier, accountId: string, id: string, mode?: RowLock) {
   const { rows } = await db.query(
-    `SELECT to_json(updated_at) #>> '{}' AS revision FROM expenses WHERE id = $1 AND account_id = $2${lock(forUpdate)}`,
+    `SELECT to_json(updated_at) #>> '{}' AS revision FROM expenses WHERE id = $1 AND account_id = $2${lock(mode)}`,
     [id, accountId],
   );
   return rows[0] ? ((rows[0].revision as string | null) ?? null) : undefined;
 }
 
 /** price_book is global: no account filter. */
-export async function priceBookRevision(db: Querier, id: string, forUpdate = false) {
+export async function priceBookRevision(db: Querier, id: string, mode?: RowLock) {
   const { rows } = await db.query(
-    `SELECT to_json(updated_at) #>> '{}' AS revision FROM price_book WHERE id = $1${lock(forUpdate)}`,
+    `SELECT to_json(updated_at) #>> '{}' AS revision FROM price_book WHERE id = $1${lock(mode)}`,
     [id],
   );
   return rows[0] ? ((rows[0].revision as string | null) ?? null) : undefined;
 }
 
 /** Null when the account has no settings row yet (defaults apply). */
-export async function pricingSettingsRevision(db: Querier, accountId: string, forUpdate = false): Promise<string | null> {
+export async function pricingSettingsRevision(db: Querier, accountId: string, mode?: RowLock): Promise<string | null> {
   const { rows } = await db.query(
-    `SELECT to_json(updated_at) #>> '{}' AS revision FROM business_pricing_settings WHERE account_id = $1${lock(forUpdate)}`,
+    `SELECT to_json(updated_at) #>> '{}' AS revision FROM business_pricing_settings WHERE account_id = $1${lock(mode)}`,
     [accountId],
   );
   return (rows[0]?.revision as string | null | undefined) ?? null;
@@ -103,7 +111,7 @@ export async function pricingSettingsRevision(db: Querier, accountId: string, fo
 
 /**
  * In a route's transaction: when the request carries an expected revision,
- * read the record's revision with its row locked (`read` must use FOR UPDATE)
+ * read the record's revision with its row locked (`read` must pass a RowLock)
  * and throw RevisionConflict unless it matches. A missing record is left to
  * the route's own not-found answer.
  */

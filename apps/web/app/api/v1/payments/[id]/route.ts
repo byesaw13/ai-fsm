@@ -17,7 +17,7 @@ export const DELETE = withRole(["owner"], async (request, session) => {
 
   try {
     await withInvoiceContext(session, async (client) => {
-      await enforceRevision(expected, () => paymentRevision(client, session.accountId, paymentId, true));
+      await enforceRevision(expected, () => paymentRevision(client, session.accountId, paymentId, "update"));
       // Fetch the payment to get invoice_id
       const paymentResult = await client.query<{
         id: string;
