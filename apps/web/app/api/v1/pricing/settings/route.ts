@@ -6,6 +6,7 @@ import { getPool } from "@/lib/db";
 import { appendAuditLog } from "@/lib/db/audit";
 import { logger } from "@/lib/logger";
 import { loadPricingSettings, rowToPricingSettings } from "@/lib/pricing/settings";
+import { enforceRevision, expectedRevision, pricingSettingsRevision, RevisionConflict, revisionConflictResponse } from "@/lib/approvals/revision";
 import { buildPricingRules } from "@ai-fsm/domain";
 
 export const dynamic = "force-dynamic";
@@ -118,6 +119,7 @@ export const PATCH = withRole(["owner", "admin"], async (request: NextRequest, s
               set_config('app.client', $4, true)`,
       [session.userId, session.accountId, session.role, session.client ?? ""]
     );
+    await enforceRevision(expectedRevision(request), () => pricingSettingsRevision(client, session.accountId, "no key update"));
 
     const current = await loadPricingSettings(client, session.accountId);
     const next = {
@@ -198,6 +200,7 @@ export const PATCH = withRole(["owner", "admin"], async (request: NextRequest, s
     return NextResponse.json({ data: settings });
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
+    if (error instanceof RevisionConflict) return revisionConflictResponse(session.traceId);
     logger.error("PATCH /api/v1/pricing/settings", error, { traceId: session.traceId });
     return NextResponse.json(
       {

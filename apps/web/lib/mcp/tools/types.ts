@@ -2,8 +2,26 @@ import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { ZodRawShape } from "zod";
 import type { AuthSession } from "../../auth/middleware";
 
-/** The resolved owner/admin identity a tool runs as. */
-export type Session = AuthSession;
+/** Why a write tool needs owner approval before it acts. */
+export type RiskKind = "customer_send" | "pricing" | "delete";
+
+/** What the owner sees when a risky write is filed for approval. */
+export interface ApprovalSummary {
+  title: string;
+  body: string;
+  entity_type: string;
+  entity_id: string | null;
+}
+
+/**
+ * The resolved owner/admin identity a tool runs as. `allowCustomerSend` is set
+ * only by the approval executor (lib/approvals/execute.ts), and only for an
+ * approved `customer_send` request; callRoute passes it to the loopback call.
+ * `approvedRevision` is set only by the executor, to the revision the owner
+ * approved: a risky tool passes it to its mutation route, which re-checks it
+ * under its own row lock (lib/approvals/revision.ts). Undefined = not set.
+ */
+export type Session = AuthSession & { allowCustomerSend?: boolean; approvedRevision?: string | null };
 
 /**
  * Minimal query surface a tool needs. Backed in production by the
@@ -29,6 +47,13 @@ export interface ToolModule {
   description: string;
   inputShape: ZodRawShape;
   annotations: ToolAnnotations;
+  /** Client slugs that must not see this tool. */
+  hiddenFrom?: string[];
+  /**
+   * Set when the tool reads through GET /api/v1 routes (callRoute) instead of
+   * SQL: it then runs without a DB session, and `exec` throws if used.
+   */
+  routes?: string[];
   run(exec: Executor, ctx: Session, input: unknown): Promise<unknown>;
 }
 
@@ -46,6 +71,14 @@ export interface WriteToolModule {
   inputShape: ZodRawShape;
   annotations: ToolAnnotations;
   routes: string[];
+  /** Client slugs that must not see this tool. */
+  hiddenFrom?: string[];
+  /** Set when the tool files an owner-approval request instead of acting. */
+  risk?: RiskKind;
+  /** Required when `risk` is set; may throw ToolUserError. */
+  summarize?(ctx: Session, input: unknown): Promise<ApprovalSummary>;
+  /** The record's updated_at (ISO), or null if it has none. */
+  readRevision?(ctx: Session, input: unknown): Promise<string | null>;
   run(ctx: Session, input: unknown): Promise<unknown>;
 }
 
@@ -63,6 +96,8 @@ export interface PushToolModule {
   description: string;
   inputShape: ZodRawShape;
   annotations: ToolAnnotations;
+  /** Client slugs that must not see this tool. */
+  hiddenFrom?: string[];
   run(ctx: Session, input: unknown): Promise<unknown>;
 }
 

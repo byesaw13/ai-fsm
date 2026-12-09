@@ -367,7 +367,7 @@ describe.skipIf(!enabled)("MCP OAuth as the restricted ai_fsm_web role", () => {
       );
       try {
         const { tools } = await client.listTools();
-        expect(tools.length).toBe(26); // 19 read + 7 write; notify_owner is for the dovetails-os client only
+        expect(tools.length).toBe(55); // 25 read + 29 write + notify_owner
       } finally {
         await client.close();
       }

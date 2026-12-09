@@ -29,6 +29,8 @@ TASK-265 (one estimator) also sits under the floor on the platform row. It adds 
 
 TASK-266 (hourly repair) also sits under the floor on the platform row. Migration 230 adds price-book service 1018 (`per_hour`) and an `hours` field on the general-repairs template; `billableHours` in `@ai-fsm/domain` is shared by the AI draft (`lib/estimates/ai-draft-run.ts`) and `components/ScopeBuilder.tsx`. No step on the job path changes. It is In Progress in the backlog index and has a `work-items.json` row until it is Done.
 
+TASK-267 (full connector access and approvals) also sits under the floor on the platform row. It adds approval requests for risky MCP tools (`customer_send`, `pricing`, `delete`), an approvals screen, per-tool client filtering in `lib/mcp`, and invoice, payment, expense and commitment tools. No step on the job path changes, except that a risky tool no longer calls its route directly: the approval executor does, after the owner approves. It is In Progress in the backlog index and has a `work-items.json` row until it is Done.
+
 ## Unused code
 
 Do not delete a source file because it looks unused.

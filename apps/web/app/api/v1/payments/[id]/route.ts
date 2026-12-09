@@ -4,6 +4,7 @@ import { withInvoiceContext } from "@/lib/invoices/db";
 import { appendAuditLog } from "@/lib/db/audit";
 import { logger } from "@/lib/logger";
 import { getPathId } from "@/lib/route-utils";
+import { enforceRevision, expectedRevision, paymentRevision, RevisionConflict, revisionConflictResponse } from "@/lib/approvals/revision";
 
 export const dynamic = "force-dynamic";
 
@@ -12,9 +13,11 @@ export const dynamic = "force-dynamic";
 
 export const DELETE = withRole(["owner"], async (request, session) => {
   const paymentId = getPathId(request.nextUrl.pathname);
+  const expected = expectedRevision(request);
 
   try {
     await withInvoiceContext(session, async (client) => {
+      await enforceRevision(expected, () => paymentRevision(client, session.accountId, paymentId, "update"));
       // Fetch the payment to get invoice_id
       const paymentResult = await client.query<{
         id: string;
@@ -113,6 +116,7 @@ export const DELETE = withRole(["owner"], async (request, session) => {
 
     return NextResponse.json({ deleted: true });
   } catch (error) {
+    if (error instanceof RevisionConflict) return revisionConflictResponse(session.traceId);
     const err = error as Error & { code?: string };
     if (err.code === "NOT_FOUND") {
       return NextResponse.json(

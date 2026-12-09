@@ -5,6 +5,8 @@ import type { AuthSession } from "@/lib/auth/middleware";
 import { withDbSession } from "@/lib/db";
 import { appendAuditLog } from "@/lib/db/audit";
 import { logger } from "@/lib/logger";
+import { priceBookPatchError } from "@/lib/pricing/price-book-patch";
+import { enforceRevision, expectedRevision, priceBookRevision, RevisionConflict, revisionConflictResponse } from "@/lib/approvals/revision";
 
 export const dynamic = "force-dynamic";
 
@@ -64,9 +66,11 @@ export const PATCH = withRole(["owner"], async (request: NextRequest, session: A
     return fail(400, "VALIDATION_ERROR", "Invalid request body", session.traceId, { issues: parsed.error.issues });
   }
   const patch = parsed.data as Partial<Record<Column, unknown>>;
+  const expected = expectedRevision(request);
 
   try {
     const result = await withDbSession(session, async (client) => {
+      await enforceRevision(expected, () => priceBookRevision(client, id, "no key update"));
       const { rows: before } = await client.query<Record<string, unknown>>(
         `SELECT * FROM price_book WHERE id = $1 FOR UPDATE`,
         [id],
@@ -74,28 +78,8 @@ export const PATCH = withRole(["owner"], async (request: NextRequest, session: A
       if (!before[0]) return null;
       const old = before[0];
 
-      const next = { ...old, ...patch };
-      const min = Number(next.price_min_cents);
-      if (next.price_max_cents != null && Number(next.price_max_cents) < min) {
-        return { error: "Maximum price cannot be below the minimum price" };
-      }
-      const max = next.price_max_cents == null ? null : Number(next.price_max_cents);
-      if (next.default_price_cents != null) {
-        const def = Number(next.default_price_cents);
-        if (def < min || (max != null && def > max)) {
-          return { error: "Default price must be within the minimum and maximum price" };
-        }
-      }
-      const num = (v: unknown) => (v == null ? null : Number(v));
-      const low = num(next.labor_hours_low);
-      const typical = num(next.labor_hours_typical);
-      const high = num(next.labor_hours_high);
-      if (low != null && high != null && low > high) {
-        return { error: "Labor hours low cannot be above high" };
-      }
-      if (typical != null && ((low != null && typical < low) || (high != null && typical > high))) {
-        return { error: "Typical labor hours must be within low and high" };
-      }
+      const invalid = priceBookPatchError(old, patch);
+      if (invalid) return { error: invalid };
 
       const keys = COLUMNS.filter((c) => c in patch);
       const sets = keys.map((c, i) => `${c} = $${i + 2}`);
@@ -121,6 +105,7 @@ export const PATCH = withRole(["owner"], async (request: NextRequest, session: A
     if ("error" in result) return fail(400, "VALIDATION_ERROR", result.error as string, session.traceId);
     return NextResponse.json({ data: result.row });
   } catch (error) {
+    if (error instanceof RevisionConflict) return revisionConflictResponse(session.traceId);
     logger.error("[price-book PATCH]", error, { traceId: session.traceId });
     return fail(500, "INTERNAL_ERROR", "Failed to update price-book item", session.traceId);
   }

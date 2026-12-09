@@ -44,7 +44,7 @@ export async function createScheduleItem(
   await client.query(
     `INSERT INTO action_items (account_id, entity_type, entity_id, action_type, title)
      VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT (account_id, entity_id, action_type) WHERE resolved_at IS NULL AND source_capture_id IS NULL DO NOTHING`,
+     ON CONFLICT (account_id, entity_id, action_type) WHERE resolved_at IS NULL AND source_capture_id IS NULL AND action_type <> 'commitment' DO NOTHING`,
     [
       opts.accountId,
       opts.jobId ? "job" : "estimate",

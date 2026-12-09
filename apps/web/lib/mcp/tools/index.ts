@@ -18,6 +18,11 @@ import priceEstimate from "./price-estimate";
 import eventsSince from "./events-since";
 import searchJobOutcomes from "./search-job-outcomes";
 import draftEstimate from "./draft-estimate";
+import listApprovalRequests from "./list-approval-requests";
+import getApprovalStatus from "./get-approval-status";
+import listCommitments from "./list-commitments";
+import listInvoices from "./list-invoices";
+import createCommitment from "./write/create-commitment";
 import createDraftEstimate from "./write/create-draft-estimate";
 import updateEstimateLines from "./write/update-estimate-lines";
 import setOwnerAdjustment from "./write/set-owner-adjustment";
@@ -25,9 +30,32 @@ import bookVisit from "./write/book-visit";
 import updatePricingSetting from "./write/update-pricing-setting";
 import updatePriceBookItem from "./write/update-price-book-item";
 import addNote from "./write/add-note";
+import approveRequest from "./write/approve-request";
+import denyRequest from "./write/deny-request";
 import notifyOwner from "./write/notify-owner";
+import createInvoice from "./write/create-invoice";
+import createDepositInvoice from "./write/create-deposit-invoice";
+import createProgressInvoice from "./write/create-progress-invoice";
+import updateInvoice from "./write/update-invoice";
+import manageInvoiceLines from "./write/manage-invoice-lines";
+import addLaborFromTime from "./write/add-labor-from-time";
+import addMaterialsFromExpenses from "./write/add-materials-from-expenses";
+import linkExpensesToInvoice from "./write/link-expenses-to-invoice";
+import setInvoiceLaborRate from "./write/set-invoice-labor-rate";
+import changeInvoiceStatus from "./write/change-invoice-status";
+import createSquarePaymentLink from "./write/create-square-payment-link";
+import recordPayment from "./write/record-payment";
+import sendInvoice from "./write/send-invoice";
+import deleteInvoice from "./write/delete-invoice";
+import deletePayment from "./write/delete-payment";
+import listExpenses from "./list-expenses";
+import getExpense from "./get-expense";
+import createExpense from "./write/create-expense";
+import updateExpense from "./write/update-expense";
+import setExpenseLines from "./write/set-expense-lines";
+import deleteExpense from "./write/delete-expense";
 
-/** Read-only tools: run in a read-only, RLS-scoped transaction. */
+/** Read-only tools: run in a read-only, RLS-scoped transaction (or, with `routes`, through GET /api/v1). */
 export const readTools: ToolModule[] = [
   searchClients,
   getClientSummary,
@@ -48,6 +76,12 @@ export const readTools: ToolModule[] = [
   eventsSince,
   searchJobOutcomes,
   draftEstimate,
+  listApprovalRequests,
+  getApprovalStatus,
+  listCommitments,
+  listInvoices,
+  listExpenses,
+  getExpense,
 ];
 
 /** Write tools: call /api/v1 routes only (never SQL), destructiveHint: true. */
@@ -59,10 +93,37 @@ export const writeTools: WriteToolModule[] = [
   updatePricingSetting,
   updatePriceBookItem,
   addNote,
+  approveRequest,
+  denyRequest,
+  createCommitment,
+  createInvoice,
+  createDepositInvoice,
+  createProgressInvoice,
+  updateInvoice,
+  manageInvoiceLines,
+  addLaborFromTime,
+  addMaterialsFromExpenses,
+  linkExpensesToInvoice,
+  setInvoiceLaborRate,
+  changeInvoiceStatus,
+  createSquarePaymentLink,
+  recordPayment,
+  sendInvoice,
+  deleteInvoice,
+  deletePayment,
+  createExpense,
+  updateExpense,
+  setExpenseLines,
+  deleteExpense,
 ];
 
 /** Push tools: reach owner users only (never a customer); DovetailsOS only. */
 export const pushTools: PushToolModule[] = [notifyOwner];
+
+/** The write tool with this name, if any (the approval executor resolves by name). */
+export function findWriteTool(name: string): WriteToolModule | undefined {
+  return writeTools.find((t) => t.name === name);
+}
 
 /** Every tool exposed by the server, in a stable order. */
 export const tools: AnyToolModule[] = [...readTools, ...writeTools, ...pushTools];

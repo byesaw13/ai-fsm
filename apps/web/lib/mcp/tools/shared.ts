@@ -23,3 +23,12 @@ export function durationMinutes(
 
 /** Write tools: connector apps ask the user before calling them. */
 export const DESTRUCTIVE = { destructiveHint: true } as const;
+
+/** How every risky (owner-approval) write tool's description ends. */
+export const NEEDS_APPROVAL =
+  "Needs the owner's approval: this files a request and pings the owner's phone; nothing happens until they approve. Before calling, tell the owner exactly who and what it affects.";
+
+/** A fraction or percent for an approval summary: "35%", "2.5%". */
+export function pct(value: number): string {
+  return `${Number(value.toFixed(2))}%`;
+}
