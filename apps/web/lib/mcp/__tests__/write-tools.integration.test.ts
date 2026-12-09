@@ -972,6 +972,9 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     const line = (description: string, unit_price_cents: number, quantity = 1) => ({ description, quantity, unit_price_cents });
     const invoiceRow = async (id: string) =>
       (await admin.query("SELECT status, total_cents, notes, paid_cents FROM invoices WHERE id = $1", [id])).rows[0];
+    // Stands in for an approved send: only send_invoice takes a draft out of draft.
+    const markSent = (id: string) =>
+      admin.query("UPDATE invoices SET status = 'sent', sent_at = now(), updated_at = now() WHERE id = $1", [id]);
     const approvalCount = async () =>
       Number((await admin.query("SELECT count(*) FROM approval_requests WHERE account_id = $1", [accountA])).rows[0].count);
 
@@ -1060,12 +1063,10 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       expect(prog.body.invoice).toMatchObject({ status: "draft", total: { cents: 50000 } });
     });
 
-    it("change_invoice_status, record_payment and create_square_payment_link", async () => {
+    it("record_payment and create_square_payment_link on a sent invoice", async () => {
       const created = await call("create_invoice", { client_id: fx.sarah, line_items: [line("Gutter cleaning", 60000)] });
       inv.pay = created.body.invoice.id;
-      const sent = await call("change_invoice_status", { invoice_id: inv.pay, status: "sent" });
-      expect(sent.isError).toBe(false);
-      expect(sent.body.invoice).toMatchObject({ id: inv.pay, status: "sent" });
+      await markSent(inv.pay);
 
       const paid = await call("record_payment", {
         invoice_id: inv.pay, amount_cents: 30000, method: "zelle", received_at: "2026-12-01T15:00:00Z",
@@ -1182,21 +1183,46 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       expect((await admin.query("SELECT 1 FROM invoices WHERE id = $1", [inv.nobody])).rowCount).toBe(0);
     });
 
-    it("change_invoice_status refuses a move that would start automatic payment reminders", async () => {
-      const created = await call("create_invoice", {
-        client_id: fx.sarah, due_date: "2026-11-01T12:00:00Z", line_items: [line("Past-due work", 30000)],
-      });
-      expect(created.isError).toBe(false);
-      const id = created.body.invoice.id;
-      for (const status of ["sent", "overdue"]) {
-        const r = await call("change_invoice_status", { invoice_id: id, status });
-        expect(r.isError).toBe(true);
-        expect(r.body.error).toBe(
-          `Marking it ${status} would start automatic payment reminders to Sarah Lee. Use send_invoice (needs the owner's approval) or change it in Dovetails.`,
-        );
-      }
+    const refusedFromDraft = async (id: string, status: string) => {
+      const r = await call("change_invoice_status", { invoice_id: id, status });
+      expect(r.isError).toBe(true);
+      expect(r.body.error).toBe(
+        `Moving a draft to ${status} can start automatic payment reminders to Sarah Lee. Use send_invoice (needs the owner's approval) or change it in Dovetails.`,
+      );
       expect((await invoiceRow(id)).status).toBe("draft");
       expect(internalCalls.filter((c) => c.path === `/api/v1/invoices/${id}/transition`)).toEqual([]);
+    };
+
+    it("change_invoice_status never moves a draft to sent, partial or overdue (past, future or no due date)", async () => {
+      const past = await call("create_invoice", {
+        client_id: fx.sarah, due_date: "2026-11-01T12:00:00Z", line_items: [line("Past-due work", 30000)],
+      });
+      for (const status of ["sent", "partial", "overdue"]) await refusedFromDraft(past.body.invoice.id, status);
+      const future = await call("create_invoice", {
+        client_id: fx.sarah, due_date: "2027-03-01T12:00:00Z", line_items: [line("Future work", 30000)],
+      });
+      await refusedFromDraft(future.body.invoice.id, "sent");
+      // An open job's invoice has no due date until the job completes.
+      const openJob = await one(
+        "INSERT INTO jobs (account_id, client_id, property_id, title, status, created_by) VALUES ($1, $2, $3, 'Shed', 'in_progress', $4) RETURNING id",
+        [accountA, fx.sarah, fx.prop, ownerA],
+      );
+      const onJob = await call("create_invoice", { client_id: fx.sarah, job_id: openJob, line_items: [line("Shed work", 30000)] });
+      expect(onJob.body.invoice.due_date).toBeNull();
+      await refusedFromDraft(onJob.body.invoice.id, "sent");
+    });
+
+    it("change_invoice_status moves a sent invoice to overdue, then back to draft", async () => {
+      const created = await call("create_invoice", { client_id: fx.sarah, line_items: [line("Late work", 30000)] });
+      const id = created.body.invoice.id;
+      await markSent(id);
+      const overdue = await call("change_invoice_status", { invoice_id: id, status: "overdue" });
+      expect(overdue.isError).toBe(false);
+      expect(overdue.body.invoice).toMatchObject({ id, status: "overdue" });
+      const reopened = await call("change_invoice_status", { invoice_id: id, status: "draft" });
+      expect(reopened.isError).toBe(false);
+      expect((await invoiceRow(id)).status).toBe("draft");
+      expectAttributed(await auditRows("invoice", id));
     });
 
     const sendRefused = async (approvalId: string, invoiceId: string) => {
