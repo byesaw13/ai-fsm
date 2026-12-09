@@ -35,7 +35,7 @@ describe("visibleTools", () => {
   it("shows other clients every non-hidden tool (including notify_owner), plus every DOS-hidden tool", () => {
     const names = visibleTools("claude").map((t) => t.name);
     expect(names).toContain("notify_owner");
-    expect(names).toHaveLength(33);
+    expect(names).toHaveLength(49);
     expect(names).toEqual(expect.arrayContaining(APPROVAL_TOOLS));
     for (const t of tools.filter((t) => t.hiddenFrom?.includes("dovetails-os"))) expect(names).toContain(t.name);
     for (const t of tools.filter((t) => t.kind !== "push")) {

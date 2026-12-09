@@ -24,10 +24,17 @@ vi.mock("../../env", () => ({
 }));
 // Route handlers read the cookie session first; these requests carry none.
 // A test can sign in as an app user by setting cookieSession.token.
-const cookieSession = vi.hoisted(() => ({ token: undefined as string | undefined }));
+// With `once`, the token is used by the next request only (the screen-approval
+// call), not by the loopback calls the approved tool then makes.
+const cookieSession = vi.hoisted(() => ({ token: undefined as string | undefined, once: false }));
 vi.mock("next/headers", () => ({
   cookies: async () => ({
-    get: (name: string) => (name === "fsm_session" && cookieSession.token ? { value: cookieSession.token } : undefined),
+    get: (name: string) => {
+      if (name !== "fsm_session" || !cookieSession.token) return undefined;
+      const value = cookieSession.token;
+      if (cookieSession.once) Object.assign(cookieSession, { token: undefined, once: false });
+      return { value };
+    },
   }),
   headers: async () => new Headers(),
 }));
@@ -39,6 +46,45 @@ vi.mock("../../push/send", async (importOriginal) => ({
     pushed.calls.push({ userIds, input });
     return userIds.length;
   },
+}));
+
+// No real email, text, PDF render or Square call: the invoice send and
+// payment-link routes run for real down to these delivery edges.
+const delivery = vi.hoisted(() => ({ emails: [] as Array<{ to: string; subject: string }>, texts: 0, logged: [] as string[] }));
+vi.mock("../../email/mailer", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../email/mailer")>()),
+  isEmailConfigured: () => true,
+  sendEmail: async (opts: { to: string; subject: string }) => {
+    delivery.emails.push({ to: opts.to, subject: opts.subject });
+    return { ok: true };
+  },
+}));
+vi.mock("../../sms/gateway", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../sms/gateway")>()),
+  sendSmsViaGateway: async () => {
+    delivery.texts++;
+    return { ok: false, error: "no texts in tests" };
+  },
+}));
+// lib/invoices/send.ts logs through the bare pool (no account session), which
+// the restricted ai_fsm_web role refuses under RLS; record it here instead.
+vi.mock("../../communications-log", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../communications-log")>()),
+  logCommunication: async (opts: { channel: string; outcome: string }) => {
+    delivery.logged.push(`${opts.channel}:${opts.outcome}`);
+    return null;
+  },
+}));
+vi.mock("../../pdf/load", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../pdf/load")>()),
+  loadInvoicePdf: async () => null,
+}));
+vi.mock("../../integrations/square-payments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../integrations/square-payments")>()),
+  loadSquareSettings: async () => ({ enabled: true, secrets: { accessToken: "test" }, config: { locationId: "L1" } }),
+  createSquarePaymentLink: async (_settings: unknown, o: { amountCents: number }) => ({
+    orderId: `ord-${o.amountCents}`, paymentLinkId: "pl-1", url: "https://square.link/u/test",
+  }),
 }));
 
 import { POST as MCP_POST } from "../../../app/api/mcp/route";
@@ -55,6 +101,21 @@ import { GET as APPROVAL_GET } from "../../../app/api/v1/approvals/[id]/route";
 import { POST as APPROVE_POST } from "../../../app/api/v1/approvals/[id]/approve/route";
 import { POST as DENY_POST } from "../../../app/api/v1/approvals/[id]/deny/route";
 import { POST as RELEASE_NOTICES_POST } from "../../../app/api/v1/visits/[id]/release-notices/route";
+import { POST as INVOICES_POST } from "../../../app/api/v1/invoices/route";
+import { GET as INVOICE_GET, PATCH as INVOICE_PATCH, DELETE as INVOICE_DELETE } from "../../../app/api/v1/invoices/[id]/route";
+import { POST as LINES_POST } from "../../../app/api/v1/invoices/[id]/line-items/route";
+import { PATCH as LINE_PATCH, DELETE as LINE_DELETE } from "../../../app/api/v1/invoices/[id]/line-items/[lineItemId]/route";
+import { POST as LABOR_FROM_TIME_POST } from "../../../app/api/v1/invoices/[id]/labor-from-time/route";
+import { POST as MATERIALS_POST } from "../../../app/api/v1/invoices/[id]/materials-from-expenses/route";
+import { POST as LINK_EXPENSES_POST } from "../../../app/api/v1/invoices/[id]/link-expenses/route";
+import { POST as LABOR_RATE_POST } from "../../../app/api/v1/invoices/[id]/labor-rate/route";
+import { POST as TRANSITION_POST } from "../../../app/api/v1/invoices/[id]/transition/route";
+import { POST as SQUARE_LINK_POST } from "../../../app/api/v1/invoices/[id]/square-link/route";
+import { POST as PAYMENTS_POST } from "../../../app/api/v1/invoices/[id]/payments/route";
+import { POST as SEND_POST } from "../../../app/api/v1/invoices/[id]/send/route";
+import { DELETE as PAYMENT_DELETE } from "../../../app/api/v1/payments/[id]/route";
+import { POST as DEPOSIT_INVOICE_POST } from "../../../app/api/v1/jobs/[id]/deposit-invoice/route";
+import { POST as PROGRESS_INVOICE_POST } from "../../../app/api/v1/jobs/[id]/progress-invoice/route";
 import { createSession } from "../../auth/session";
 import { INTERNAL_SECRET_HEADER, internalApiSecret } from "../../auth/service-token";
 import createDraftEstimateTool from "../tools/write/create-draft-estimate";
@@ -85,6 +146,24 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ["GET", /^\/api\/v1\/approvals\/[^/]+$/, APPROVAL_GET],
   ["POST", /^\/api\/v1\/approvals\/[^/]+\/approve$/, APPROVE_POST],
   ["POST", /^\/api\/v1\/approvals\/[^/]+\/deny$/, DENY_POST],
+  ["POST", /^\/api\/v1\/invoices$/, INVOICES_POST],
+  ["GET", /^\/api\/v1\/invoices\/[^/]+$/, INVOICE_GET],
+  ["PATCH", /^\/api\/v1\/invoices\/[^/]+$/, INVOICE_PATCH],
+  ["DELETE", /^\/api\/v1\/invoices\/[^/]+$/, INVOICE_DELETE],
+  ["POST", /^\/api\/v1\/invoices\/[^/]+\/line-items$/, LINES_POST],
+  ["PATCH", /^\/api\/v1\/invoices\/[^/]+\/line-items\/[^/]+$/, LINE_PATCH],
+  ["DELETE", /^\/api\/v1\/invoices\/[^/]+\/line-items\/[^/]+$/, LINE_DELETE],
+  ["POST", /^\/api\/v1\/invoices\/[^/]+\/labor-from-time$/, LABOR_FROM_TIME_POST],
+  ["POST", /^\/api\/v1\/invoices\/[^/]+\/materials-from-expenses$/, MATERIALS_POST],
+  ["POST", /^\/api\/v1\/invoices\/[^/]+\/link-expenses$/, LINK_EXPENSES_POST],
+  ["POST", /^\/api\/v1\/invoices\/[^/]+\/labor-rate$/, LABOR_RATE_POST],
+  ["POST", /^\/api\/v1\/invoices\/[^/]+\/transition$/, TRANSITION_POST],
+  ["POST", /^\/api\/v1\/invoices\/[^/]+\/square-link$/, SQUARE_LINK_POST],
+  ["POST", /^\/api\/v1\/invoices\/[^/]+\/payments$/, PAYMENTS_POST],
+  ["POST", /^\/api\/v1\/invoices\/[^/]+\/send$/, SEND_POST],
+  ["DELETE", /^\/api\/v1\/payments\/[^/]+$/, PAYMENT_DELETE],
+  ["POST", /^\/api\/v1\/jobs\/[^/]+\/deposit-invoice$/, DEPOSIT_INVOICE_POST],
+  ["POST", /^\/api\/v1\/jobs\/[^/]+\/progress-invoice$/, PROGRESS_INVOICE_POST],
 ];
 
 /** Every loopback request a write tool made (method, path, client header). */
@@ -291,7 +370,7 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       `UPDATE price_book SET name = $2, default_price_cents = $3, notes = $4 WHERE id = $1`,
       [priceBookId, priceBookBefore.name, priceBookBefore.default_price_cents, priceBookBefore.notes],
     );
-    for (const t of ["communications_log", "audit_log", "workflow_events", "attention_events", "property_notes"]) {
+    for (const t of ["communications_log", "audit_log", "workflow_events", "attention_events", "property_notes", "status_history"]) {
       await admin.query(`DELETE FROM ${t} WHERE account_id IN ($1, $2)`, [accountA, accountB]);
     }
     await admin.query("DELETE FROM accounts WHERE id IN ($1, $2)", [accountA, accountB]);
@@ -844,12 +923,280 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     expect(all.body.commitments.find((c: any) => c.id === id)?.resolved_at).toBeTruthy();
   });
 
-  it("every loopback call carried the caller's client name and none reached a send path", () => {
+  // === Invoice and payment tools (TASK-267, task 11) ===
+  // Invoice ids by role, filled as the tests below create them.
+  const inv: Record<string, string> = {};
+  const fx: Record<string, string> = {};
+
+  describe("invoice and payment tools", () => {
+    beforeAll(async () => {
+      fx.sarah = await one(
+        "INSERT INTO clients (account_id, name, email) VALUES ($1, 'Sarah Lee', 'sarah@example.test') RETURNING id",
+        [accountA],
+      );
+      fx.nobody = await one("INSERT INTO clients (account_id, name) VALUES ($1, 'Nora None') RETURNING id", [accountA]);
+      fx.prop = await one(
+        "INSERT INTO properties (account_id, client_id, address) VALUES ($1, $2, '12 Elm St') RETURNING id",
+        [accountA, fx.sarah],
+      );
+      fx.jobWork = await one(
+        "INSERT INTO jobs (account_id, client_id, property_id, title, created_by) VALUES ($1, $2, $3, 'Deck', $4) RETURNING id",
+        [accountA, fx.sarah, fx.prop, ownerA],
+      );
+      await admin.query(
+        `INSERT INTO activity_entries (account_id, activity_type, category, started_at, ended_at, entity_type, entity_id, labor_bucket)
+         VALUES ($1, 'job_work', 'revenue', '2026-11-02T13:00:00Z', '2026-11-02T16:00:00Z', 'job', $2, 'billable')`,
+        [accountA, fx.jobWork],
+      );
+      fx.expenseOnJob = await one(
+        `INSERT INTO expenses (account_id, job_id, vendor_name, category, amount_cents, expense_date, created_by, billable)
+         VALUES ($1, $2, 'Home Depot', 'materials', 4500, '2026-11-01', $3, true) RETURNING id`,
+        [accountA, fx.jobWork, ownerA],
+      );
+      fx.expenseLoose = await one(
+        `INSERT INTO expenses (account_id, vendor_name, category, amount_cents, expense_date, created_by, billable)
+         VALUES ($1, 'Lowes', 'materials', 2500, '2026-11-03', $2, true) RETURNING id`,
+        [accountA, ownerA],
+      );
+      fx.jobEst = await one(
+        "INSERT INTO jobs (account_id, client_id, property_id, title, created_by) VALUES ($1, $2, $3, 'Kitchen', $4) RETURNING id",
+        [accountA, fx.sarah, fx.prop, ownerA],
+      );
+      await admin.query(
+        `INSERT INTO estimates (account_id, client_id, job_id, status, total_cents, subtotal_cents, created_by)
+         VALUES ($1, $2, $3, 'approved', 300000, 300000, $4)`,
+        [accountA, fx.sarah, fx.jobEst, ownerA],
+      );
+    });
+
+    const line = (description: string, unit_price_cents: number, quantity = 1) => ({ description, quantity, unit_price_cents });
+    const invoiceRow = async (id: string) =>
+      (await admin.query("SELECT status, total_cents, notes, paid_cents FROM invoices WHERE id = $1", [id])).rows[0];
+    const approvalCount = async () =>
+      Number((await admin.query("SELECT count(*) FROM approval_requests WHERE account_id = $1", [accountA])).rows[0].count);
+
+    it("create_invoice creates a draft through POST /api/v1/invoices; list_invoices finds it", async () => {
+      const r = await call("create_invoice", {
+        client_id: fx.sarah, line_items: [line("Repair fence", 25000), line("Haul away", 5000, 2)],
+      });
+      expect(r.isError).toBe(false);
+      expect(r.body.invoice).toMatchObject({
+        id: expect.stringMatching(UUID), status: "draft", client_name: "Sarah Lee",
+        total: { cents: 35000, formatted: "$350.00" }, updated_at: expect.any(String),
+      });
+      expect(r.body.invoice.invoice_number).toBeTruthy();
+      expect(r.body.invoice.line_items).toHaveLength(2);
+      inv.manual = r.body.invoice.id;
+      expectAttributed(await auditRows("invoice", inv.manual));
+
+      const listed = await call("list_invoices", { client_id: fx.sarah, status: "draft" });
+      expect(listed.isError).toBe(false);
+      expect(listed.body.invoices.map((i: { id: string }) => i.id)).toContain(inv.manual);
+      expect(listed.body.invoices.every((i: { status: string }) => i.status === "draft")).toBe(true);
+      expect((await call("list_invoices", { client_id: fx.sarah, status: "paid" })).body.invoices).toEqual([]);
+    });
+
+    it("update_invoice edits a draft through PATCH /api/v1/invoices/[id]", async () => {
+      const r = await call("update_invoice", { invoice_id: inv.manual, notes: "Thanks for your business" });
+      expect(r.isError).toBe(false);
+      expect(r.body.invoice).toMatchObject({ id: inv.manual, status: "draft" });
+      expect((await invoiceRow(inv.manual)).notes).toBe("Thanks for your business");
+    });
+
+    it("manage_invoice_lines adds, updates and removes a line; totals follow", async () => {
+      const added = await call("manage_invoice_lines", {
+        invoice_id: inv.manual, action: "add", description: "Paint", quantity: 2, unit_price_cents: 4000, line_item_type: "materials",
+      });
+      expect(added.isError).toBe(false);
+      expect(added.body.totals.total).toEqual({ cents: 43000, formatted: "$430.00" });
+      const lineId = added.body.line_item.id;
+      const updated = await call("manage_invoice_lines", {
+        invoice_id: inv.manual, action: "update", line_item_id: lineId, unit_price_cents: 5000,
+      });
+      expect(updated.isError).toBe(false);
+      expect(updated.body.line_item).toMatchObject({ id: lineId, description: "Paint", quantity: 2, line_item_type: "materials" });
+      expect(updated.body.totals.total.cents).toBe(45000);
+      const removed = await call("manage_invoice_lines", { invoice_id: inv.manual, action: "remove", line_item_id: lineId });
+      expect(removed.isError).toBe(false);
+      expect(removed.body).toMatchObject({ removed: true, totals: { total: { cents: 35000 } } });
+      expect((await invoiceRow(inv.manual)).total_cents).toBe(35000);
+      const missing = await call("manage_invoice_lines", { invoice_id: inv.manual, action: "remove" });
+      expect(missing.isError).toBe(true);
+      expect(missing.body.error).toMatch(/line_item_id/);
+    });
+
+    it("add_labor_from_time, set_invoice_labor_rate, add_materials_from_expenses and link_expenses_to_invoice build a job invoice", async () => {
+      const created = await call("create_invoice", { client_id: fx.sarah, job_id: fx.jobWork, line_items: [line("Deposit credit check", 1000)] });
+      expect(created.isError).toBe(false);
+      inv.job = created.body.invoice.id;
+
+      const labor = await call("add_labor_from_time", { invoice_id: inv.job });
+      expect(labor.isError).toBe(false);
+      expect(labor.body).toMatchObject({ billable_hours: 3, line_item: { line_item_type: "labor", quantity: 3 } });
+
+      const flat = await call("set_invoice_labor_rate", { invoice_id: inv.job, mode: "flat", flat_cents: 50000 });
+      expect(flat.isError).toBe(false);
+      expect(flat.body.line_item).toMatchObject({ quantity: 1, unit_price: { cents: 50000 } });
+
+      const materials = await call("add_materials_from_expenses", { invoice_id: inv.job });
+      expect(materials.isError).toBe(false);
+      expect(materials.body.line_items.length).toBeGreaterThan(0);
+
+      const linked = await call("link_expenses_to_invoice", { invoice_id: inv.job, expense_ids: [fx.expenseLoose] });
+      expect(linked.isError).toBe(false);
+      expect(linked.body.linked).toEqual([fx.expenseLoose]);
+      const { rows } = await admin.query("SELECT job_id FROM expenses WHERE id = $1", [fx.expenseLoose]);
+      expect(rows[0].job_id).toBe(fx.jobWork);
+      expectAttributed(await auditRows("invoice", inv.job));
+    });
+
+    it("create_deposit_invoice and create_progress_invoice bill an approved job", async () => {
+      const dep = await call("create_deposit_invoice", { job_id: fx.jobEst });
+      expect(dep.isError).toBe(false);
+      expect(dep.body).toMatchObject({ created: true, invoice: { status: "draft", id: expect.stringMatching(UUID) } });
+      expect(dep.body.invoice.total.cents).toBeGreaterThan(0);
+      const prog = await call("create_progress_invoice", { job_id: fx.jobEst, amount_cents: 50000 });
+      expect(prog.isError).toBe(false);
+      expect(prog.body.invoice).toMatchObject({ status: "draft", total: { cents: 50000 } });
+    });
+
+    it("change_invoice_status, record_payment and create_square_payment_link", async () => {
+      const created = await call("create_invoice", { client_id: fx.sarah, line_items: [line("Gutter cleaning", 60000)] });
+      inv.pay = created.body.invoice.id;
+      const sent = await call("change_invoice_status", { invoice_id: inv.pay, status: "sent" });
+      expect(sent.isError).toBe(false);
+      expect(sent.body.invoice).toMatchObject({ id: inv.pay, status: "sent" });
+
+      const paid = await call("record_payment", {
+        invoice_id: inv.pay, amount_cents: 30000, method: "zelle", received_at: "2026-12-01T15:00:00Z",
+      });
+      expect(paid.isError).toBe(false);
+      expect(paid.body).toMatchObject({
+        payment_id: expect.stringMatching(UUID), created: true, invoice_status: "partial",
+        invoice_paid: { cents: 30000 }, invoice_total: { cents: 60000 },
+      });
+      fx.payment = paid.body.payment_id;
+      expect((await invoiceRow(inv.pay)).status).toBe("partial");
+
+      const link = await call("create_square_payment_link", { invoice_id: inv.pay, kind: "balance" });
+      expect(link.isError).toBe(false);
+      expect(link.body).toMatchObject({ url: "https://square.link/u/test", amount: { cents: 30000 }, payment_id: expect.stringMatching(UUID) });
+      // Making a link messages no one.
+      expect(delivery.emails).toEqual([]);
+    });
+
+    it("delete_payment files an approval; approving it deletes the payment", async () => {
+      const r = await call("delete_payment", { payment_id: fx.payment });
+      expect(r.isError).toBe(false);
+      expect(r.body).toMatchObject({ status: "awaiting_approval", summary: "Delete payment $300.00" });
+      const number = (await admin.query("SELECT invoice_number FROM invoices WHERE id = $1", [inv.pay])).rows[0].invoice_number;
+      const filed = (await admin.query(
+        "SELECT risk, entity_type, entity_id, summary_body FROM approval_requests WHERE id = $1",
+        [r.body.approval_id],
+      )).rows[0];
+      expect(filed).toEqual({
+        risk: "delete", entity_type: "payment", entity_id: fx.payment,
+        summary_body: `On ${number} · Sarah Lee · Zelle 2026-12-01 · permanent`,
+      });
+      expect((await admin.query("SELECT 1 FROM payments WHERE id = $1", [fx.payment])).rowCount).toBe(1);
+
+      const out = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+      expect(out.isError).toBe(false);
+      expect(out.body.approval.status).toBe("approved");
+      expect((await admin.query("SELECT 1 FROM payments WHERE id = $1", [fx.payment])).rowCount).toBe(0);
+      expect((await invoiceRow(inv.pay)).paid_cents).toBe(0);
+    });
+
+    it("send_invoice files a customer_send request; the invoice is unchanged and nothing is sent", async () => {
+      const created = await call("create_invoice", { client_id: fx.sarah, line_items: [line("Window repair", 124000)] });
+      inv.sent = created.body.invoice.id;
+      const number = created.body.invoice.invoice_number;
+      const before = await invoiceRow(inv.sent);
+
+      const r = await call("send_invoice", { invoice_id: inv.sent });
+      expect(r.isError).toBe(false);
+      expect(r.body).toMatchObject({ status: "awaiting_approval", summary: `Send invoice ${number}` });
+      const filed = (await admin.query(
+        "SELECT risk, entity_type, entity_id, summary_body, revision FROM approval_requests WHERE id = $1",
+        [r.body.approval_id],
+      )).rows[0];
+      expect(filed).toMatchObject({
+        risk: "customer_send", entity_type: "invoice", entity_id: inv.sent,
+        summary_body: "To Sarah Lee (sarah@example.test) · $1,240.00",
+        revision: expect.any(String),
+      });
+      expect(await invoiceRow(inv.sent)).toEqual(before);
+      expect(before.status).toBe("draft");
+      const push = [...pushed.calls].reverse().find((c) => c.input.approvalId === r.body.approval_id);
+      expect(push?.input.body).toContain("To ");
+      expect(push?.input.body).toContain("$");
+      expect(delivery.emails).toEqual([]);
+      expect(internalCalls.filter((c) => c.path.endsWith("/send"))).toEqual([]);
+      fx.sendApproval = r.body.approval_id;
+    });
+
+    it("approving send_invoice on the screen calls the /send route once and emails the customer", async () => {
+      cookieSession.token = await createSession({ userId: ownerA, accountId: accountA, role: "owner" });
+      cookieSession.once = true;
+      const res = await APPROVE_POST(
+        new NextRequest(`http://localhost/api/v1/approvals/${fx.sendApproval}/approve`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ via: "screen" }),
+        }),
+      );
+      cookieSession.token = undefined;
+      expect(res.status).toBe(200);
+      const data = (await res.json()).data;
+      expect(data).toMatchObject({ status: "approved", decided_via: "screen", error: null });
+      expect(internalCalls.filter((c) => c.path === `/api/v1/invoices/${inv.sent}/send`)).toHaveLength(1);
+      expect(delivery.emails).toHaveLength(1);
+      expect(delivery.emails[0].to).toBe("sarah@example.test");
+      expect(delivery.texts).toBe(0);
+      expect(delivery.logged).toEqual(["email:sent"]);
+      expect((await invoiceRow(inv.sent)).status).toBe("sent");
+      expectAttributed((await auditRows("invoice", inv.sent)).filter((a) => a.new_value?.kind === "invoice"));
+    });
+
+    it("send_invoice for a customer with no email or phone is refused and files nothing", async () => {
+      const created = await call("create_invoice", { client_id: fx.nobody, line_items: [line("Odd job", 20000)] });
+      const n = await approvalCount();
+      const r = await call("send_invoice", { invoice_id: created.body.invoice.id });
+      expect(r.isError).toBe(true);
+      expect(r.body.error).toBe("Nora None has no email or phone on file");
+      expect(await approvalCount()).toBe(n);
+      inv.nobody = created.body.invoice.id;
+    });
+
+    it("delete_invoice files a delete request; approving it removes the invoice", async () => {
+      const r = await call("delete_invoice", { invoice_id: inv.nobody });
+      expect(r.isError).toBe(false);
+      const number = (await admin.query("SELECT invoice_number FROM invoices WHERE id = $1", [inv.nobody])).rows[0].invoice_number;
+      expect(r.body).toMatchObject({ status: "awaiting_approval", summary: `Delete invoice ${number}` });
+      const filed = (await admin.query("SELECT risk, summary_body FROM approval_requests WHERE id = $1", [r.body.approval_id])).rows[0];
+      expect(filed).toEqual({ risk: "delete", summary_body: "Nora None · $200.00 · status draft · permanent" });
+      expect((await admin.query("SELECT 1 FROM invoices WHERE id = $1", [inv.nobody])).rowCount).toBe(1);
+
+      const out = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+      expect(out.isError).toBe(false);
+      expect((await admin.query("SELECT 1 FROM invoices WHERE id = $1", [inv.nobody])).rowCount).toBe(0);
+    });
+
+    it("dovetails-os still sees exactly its 27 tools; claude sees the invoice tools", async () => {
+      const dos = await listToolNames("dovetails-os");
+      expect(dos).toHaveLength(27);
+      expect(dos).not.toContain("send_invoice");
+      expect(await listToolNames(CLIENT)).toEqual(expect.arrayContaining(["list_invoices", "send_invoice", "delete_payment"]));
+    });
+  });
+
+  it("every loopback call carried the caller's client name; the only send was the approved invoice", () => {
     expect(internalCalls.length).toBeGreaterThan(8);
+    const sends = internalCalls.filter((c) => /send|sms|email|portal|outbox/.test(c.path));
+    expect(sends.map((c) => c.path)).toEqual([`/api/v1/invoices/${inv.sent}/send`]);
     for (const c of internalCalls) {
       expect(c.client).toBe(CLIENT);
       expect(c.path).toMatch(/^\/api\/v1\//);
-      expect(c.path).not.toMatch(/send|sms|email|portal|outbox/);
     }
   });
 });
