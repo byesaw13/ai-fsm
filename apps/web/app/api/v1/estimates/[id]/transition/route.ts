@@ -265,7 +265,12 @@ export const POST = withRole(["owner", "admin"], async (request, session) => {
 
     const response: Record<string, unknown> = { status: targetStatus };
     // TASK-182: send the deposit request once the approval is committed.
-    if (targetStatus === "approved") response.deposit_request = await requestDepositAfterApproval(id);
+    // A connector (Claude) recording the customer's yes never sends the deposit
+    // request itself: the draft deposit invoice waits for send_invoice, which
+    // needs the owner's approval (TASK-270). App users keep the auto-send.
+    if (targetStatus === "approved") {
+      response.deposit_request = session.client ? "held" : await requestDepositAfterApproval(id);
+    }
     if (createdDepositInvoiceId) {
       response.deposit_invoice_id = createdDepositInvoiceId;
     }

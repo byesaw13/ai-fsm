@@ -30,6 +30,9 @@ const EXPECTED = [
   "list_commitments",
   "list_jobs",
   "list_property_notes",
+  "list_booking_requests",
+  "get_booking_request",
+  "get_estimate",
   "list_invoices",
   "list_expenses",
   "get_expense",
@@ -54,6 +57,17 @@ const EXPECTED_WRITE = [
   "change_job_status",
   "archive_job",
   "merge_jobs",
+  "create_booking_request",
+  "update_booking_request",
+  "convert_booking_request",
+  "quick_book",
+  "update_estimate",
+  "change_estimate_status",
+  "record_customer_decision",
+  "send_estimate",
+  "create_job_from_estimate",
+  "set_estimate_travel",
+  "delete_estimate",
   "update_property",
   "manage_property_contact",
   "create_invoice",
@@ -80,7 +94,7 @@ const EXPECTED_WRITE = [
 const EXPECTED_PUSH = ["notify_owner"];
 
 describe("tool registry", () => {
-  it("exposes exactly the twenty-seven read tools, thirty-nine write tools and notify_owner", () => {
+  it("exposes exactly the thirty read tools, fifty write tools and notify_owner", () => {
     expect(readTools.map((t) => t.name).sort()).toEqual([...EXPECTED].sort());
     expect(writeTools.map((t) => t.name).sort()).toEqual([...EXPECTED_WRITE].sort());
     expect(pushTools.map((t) => t.name)).toEqual(EXPECTED_PUSH);
@@ -110,7 +124,7 @@ describe("tool registry", () => {
         }
       }
     }
-    expect(writeTools.filter((t) => t.risk === "customer_send").map((t) => t.name)).toEqual(["send_invoice"]);
+    expect(writeTools.filter((t) => t.risk === "customer_send").map((t) => t.name).sort()).toEqual(["send_estimate", "send_invoice"]);
     expect(CUSTOMER_SEND_PATH.test("/api/v1/estimates/x/send")).toBe(true);
     for (const t of readTools) {
       for (const route of t.routes ?? []) expect(route).toMatch(/^GET \/api\/v1\//);

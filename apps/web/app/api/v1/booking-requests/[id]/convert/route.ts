@@ -39,8 +39,9 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
     await client.query(
       `SELECT set_config('app.current_user_id', $1, true),
               set_config('app.current_account_id', $2, true),
-              set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role]
+              set_config('app.current_role', $3, true),
+              set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""]
     );
 
     // Lock the row to serialize concurrent convert requests
@@ -118,8 +119,8 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
 
     // Create site visit — assess and measure the project before estimating
     const { rows: visitRows } = await client.query(
-      `INSERT INTO visits (account_id, job_id, scheduled_start, scheduled_end, status, visit_type, tech_notes, assigned_user_id)
-       VALUES ($1, $2, $3, $4, 'scheduled', 'site_visit', $5, $6)
+      `INSERT INTO visits (account_id, job_id, scheduled_start, scheduled_end, status, visit_type, tech_notes, assigned_user_id, customer_notices_held)
+       VALUES ($1, $2, $3, $4, 'scheduled', 'site_visit', $5, $6, $7)
        RETURNING id`,
       [
         session.accountId,
@@ -128,6 +129,8 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
         visitEnd.toISOString(),
         br.access_notes || null,
         parsed.data.assigned_user_id ?? null,
+        // A connector (Claude) booking is held until the owner confirms it (TASK-261).
+        !!session.client,
       ]
     );
     const visitId = visitRows[0].id;

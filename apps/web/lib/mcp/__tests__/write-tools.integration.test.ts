@@ -116,7 +116,15 @@ vi.mock("../../integrations/square-payments", async (importOriginal) => ({
 
 import { POST as MCP_POST } from "../../../app/api/mcp/route";
 import { POST as ESTIMATES_POST } from "../../../app/api/v1/estimates/route";
-import { GET as ESTIMATE_GET, PATCH as ESTIMATE_PATCH } from "../../../app/api/v1/estimates/[id]/route";
+import { DELETE as ESTIMATE_DELETE, GET as ESTIMATE_GET, PATCH as ESTIMATE_PATCH } from "../../../app/api/v1/estimates/[id]/route";
+import { POST as ESTIMATE_SEND_POST } from "../../../app/api/v1/estimates/[id]/send/route";
+import { POST as ESTIMATE_TRANSITION_POST } from "../../../app/api/v1/estimates/[id]/transition/route";
+import { POST as ESTIMATE_CREATE_JOB_POST } from "../../../app/api/v1/estimates/[id]/create-job/route";
+import { POST as ESTIMATE_TRAVEL_POST } from "../../../app/api/v1/estimates/[id]/travel/route";
+import { GET as BOOKINGS_GET, POST as BOOKINGS_POST } from "../../../app/api/v1/booking-requests/route";
+import { GET as BOOKING_GET, PATCH as BOOKING_PATCH } from "../../../app/api/v1/booking-requests/[id]/route";
+import { POST as BOOKING_CONVERT_POST } from "../../../app/api/v1/booking-requests/[id]/convert/route";
+import { POST as QUICK_BOOK_POST } from "../../../app/api/v1/quick-book/route";
 import { POST as VISITS_POST } from "../../../app/api/v1/jobs/[id]/visits/route";
 import { POST as BULK_VISITS_POST } from "../../../app/api/v1/jobs/[id]/visits/bulk/route";
 import { PATCH as PRICING_PATCH } from "../../../app/api/v1/pricing/settings/route";
@@ -179,6 +187,17 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ["POST", /^\/api\/v1\/estimates$/, ESTIMATES_POST],
   ["GET", /^\/api\/v1\/estimates\/[^/]+$/, ESTIMATE_GET],
   ["PATCH", /^\/api\/v1\/estimates\/[^/]+$/, ESTIMATE_PATCH],
+  ["DELETE", /^\/api\/v1\/estimates\/[^/]+$/, ESTIMATE_DELETE],
+  ["POST", /^\/api\/v1\/estimates\/[^/]+\/send$/, ESTIMATE_SEND_POST],
+  ["POST", /^\/api\/v1\/estimates\/[^/]+\/transition$/, ESTIMATE_TRANSITION_POST],
+  ["POST", /^\/api\/v1\/estimates\/[^/]+\/create-job$/, ESTIMATE_CREATE_JOB_POST],
+  ["POST", /^\/api\/v1\/estimates\/[^/]+\/travel$/, ESTIMATE_TRAVEL_POST],
+  ["GET", /^\/api\/v1\/booking-requests$/, BOOKINGS_GET],
+  ["POST", /^\/api\/v1\/booking-requests$/, BOOKINGS_POST],
+  ["GET", /^\/api\/v1\/booking-requests\/[^/]+$/, BOOKING_GET],
+  ["PATCH", /^\/api\/v1\/booking-requests\/[^/]+$/, BOOKING_PATCH],
+  ["POST", /^\/api\/v1\/booking-requests\/[^/]+\/convert$/, BOOKING_CONVERT_POST],
+  ["POST", /^\/api\/v1\/quick-book$/, QUICK_BOOK_POST],
   ["POST", /^\/api\/v1\/jobs\/[^/]+\/visits$/, VISITS_POST],
   ["PATCH", /^\/api\/v1\/pricing\/settings$/, PRICING_PATCH],
   ["PATCH", /^\/api\/v1\/price-book\/[^/]+$/, PRICE_BOOK_PATCH],
@@ -334,6 +353,8 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
   let invoiceOnlyInWorkflow: string;
   let bookedVisit: string;
   const realFetch = globalThis.fetch;
+  /** Estimates the TASK-270 tests sent through an approved send_estimate (the second raced and was refused). */
+  const estimateSends: string[] = [];
   const savedEnv = { ...process.env };
 
   const one = async (sql: string, params: unknown[]) => (await admin.query<{ id: string }>(sql, params)).rows[0].id;
@@ -1073,6 +1094,7 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     const again = await call("create_property", { client_id: rid, client_role: "realtor", address: "30 kendall pond rd. 52" });
     expect(again.body).toMatchObject({ property_id: pid, already_existed: true });
 
+
     const inv = await call("create_invoice", {
       client_id: rid, line_items: [{ description: "Pipe insulation", quantity: 1, unit_price_cents: 18500 }],
     });
@@ -1713,6 +1735,220 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     });
   });
 
+  describe("requests and estimates (TASK-270)", () => {
+    const r: Record<string, string> = {};
+    const clearHourWindow = () =>
+      admin.query("UPDATE approval_requests SET created_at = created_at - interval '2 hours' WHERE account_id = $1", [accountA]);
+    afterAll(clearHourWindow);
+    // CI sets E2E_SKIP_EMAIL_DELIVERY, which makes the estimate route mark sent
+    // without emailing; these tests check the real delivery path.
+    const skipFlag = process.env.E2E_SKIP_EMAIL_DELIVERY;
+    afterAll(() => {
+      if (skipFlag === undefined) delete process.env.E2E_SKIP_EMAIL_DELIVERY;
+      else process.env.E2E_SKIP_EMAIL_DELIVERY = skipFlag;
+    });
+    beforeAll(async () => {
+      delete process.env.E2E_SKIP_EMAIL_DELIVERY;
+      await clearHourWindow();
+      // As in production: the account has pricing settings, so send_estimate
+      // checks the first-send gate before filing.
+      await admin.query("INSERT INTO business_pricing_settings (account_id) VALUES ($1) ON CONFLICT (account_id) DO NOTHING", [accountA]);
+    });
+
+    const draft = async (clientId: string, cents = 30000) => {
+      const made = await call("create_draft_estimate", {
+        client_id: clientId,
+        line_items: [{ description: "Deck boards", quantity: 1, unit_price_cents: cents }],
+      });
+      expect(made.isError, JSON.stringify(made.body)).toBe(false);
+      return made.body as { estimate_id: string; updated_at: string };
+    };
+
+    // What the owner fills in on the estimate page before a first send (TASK-194).
+    const completeBaseline = async (estimateId: string) => {
+      await admin.query("UPDATE estimate_line_items SET hours_low = 3, hours_high = 3 WHERE estimate_id = $1", [estimateId]);
+      await admin.query(
+        "UPDATE estimates SET other_direct_cost_cents = 0, direct_costs_confirmed_at = now() WHERE id = $1",
+        [estimateId],
+      );
+    };
+
+    it("create, list, get, update and convert a booking request; the site visit is held and audited as the app", async () => {
+      const made = await call("create_booking_request", {
+        name: "Lena Lead",
+        phone: "+12075550170",
+        service_description: "Sticking storm door",
+      });
+      expect(made.isError, JSON.stringify(made.body)).toBe(false);
+      r.request = made.body.request_id;
+      expect(made.body.job_id).toMatch(UUID);
+
+      const listed = await call("list_booking_requests", { status: "pending" });
+      expect(listed.body.requests.map((x: any) => x.id)).toContain(r.request);
+      const got = await call("get_booking_request", { request_id: r.request });
+      expect(got.body.request).toMatchObject({ id: r.request, name: "Lena Lead" });
+
+      const upd = await call("update_booking_request", { request_id: r.request, status: "reviewed", review_notes: "Wants a quote" });
+      expect(upd.isError, JSON.stringify(upd.body)).toBe(false);
+      expect(upd.body.request.status).toBe("reviewed");
+
+      const conv = await call("convert_booking_request", { request_id: r.request, preferred_date: "2027-03-02", preferred_time_slot: "morning" });
+      expect(conv.isError, JSON.stringify(conv.body)).toBe(false);
+      const visit = (await admin.query("SELECT v.customer_notices_held FROM visits v JOIN booking_requests br ON br.visit_id = v.id WHERE br.id = $1", [r.request])).rows[0];
+      expect(visit).toEqual({ customer_notices_held: true });
+    });
+
+    it("quick_book makes the customer, property, job and a held visit in one step", async () => {
+      const out = await call("quick_book", {
+        client_name: "Quinn Quick",
+        address: "9 Quick Ln",
+        job_title: "Hang two doors",
+        scheduled_start: "2027-03-03T13:00:00Z",
+        scheduled_end: "2027-03-03T15:00:00Z",
+      });
+      expect(out.isError, JSON.stringify(out.body)).toBe(false);
+      const row = (
+        await admin.query(
+          `SELECT v.customer_notices_held, j.title, c.name FROM visits v JOIN jobs j ON j.id = v.job_id JOIN clients c ON c.id = j.client_id
+            WHERE j.account_id = $1 AND j.title = 'Hang two doors'`,
+          [accountA],
+        )
+      ).rows;
+      expect(row).toEqual([{ customer_notices_held: true, title: "Hang two doors", name: "Quinn Quick" }]);
+    });
+
+    it("get_estimate, update_estimate (notes) and a refused stale edit", async () => {
+      const e = await draft(clientA);
+      const got = await call("get_estimate", { estimate_id: e.estimate_id });
+      expect(got.body.estimate.id).toBe(e.estimate_id);
+      const upd = await call("update_estimate", { estimate_id: e.estimate_id, updated_at: e.updated_at, internal_notes: "Check joists" });
+      expect(upd.isError, JSON.stringify(upd.body)).toBe(false);
+      expect((await admin.query("SELECT internal_notes, total_cents FROM estimates WHERE id = $1", [e.estimate_id])).rows[0]).toEqual({
+        internal_notes: "Check joists",
+        total_cents: 30000,
+      });
+      const stale = await call("update_estimate", { estimate_id: e.estimate_id, updated_at: e.updated_at, notes: "late" });
+      expect(stale.isError).toBe(true);
+      expectAttributed(await auditRows("estimate", e.estimate_id));
+    });
+
+    it("record_customer_decision approves a sent estimate and create_job_from_estimate makes then returns its job", async () => {
+      const e = await draft(clientA);
+      await admin.query("UPDATE estimates SET status = 'sent', sent_at = now() WHERE id = $1", [e.estimate_id]);
+      const refused = await call("change_estimate_status", { estimate_id: randomUUID(), status: "expired" });
+      expect(refused.isError).toBe(true);
+      const ok = await call("record_customer_decision", { estimate_id: e.estimate_id, decision: "approved" });
+      expect(ok.isError, JSON.stringify(ok.body)).toBe(false);
+      expect((await admin.query("SELECT status FROM estimates WHERE id = $1", [e.estimate_id])).rows[0].status).toBe("approved");
+      const job = await call("create_job_from_estimate", { estimate_id: e.estimate_id });
+      expect(job.isError, JSON.stringify(job.body)).toBe(false);
+      const again = await call("create_job_from_estimate", { estimate_id: e.estimate_id });
+      expect(again.body.jobId ?? again.body.job_id).toBe(job.body.jobId ?? job.body.job_id);
+    });
+
+    it("set_estimate_travel waives travel on a draft with a reason", async () => {
+      const e = await draft(clientA);
+      const out = await call("set_estimate_travel", { estimate_id: e.estimate_id, charge_mode: "waive", override_reason: "Neighbor job, same street" });
+      expect(out.isError, JSON.stringify(out.body)).toBe(false);
+      const row = (await admin.query("SELECT travel_charge_mode FROM estimates WHERE id = $1", [e.estimate_id])).rows[0];
+      expect(row.travel_charge_mode).toBe("waive");
+    });
+
+    it("record_customer_decision drafts the deposit invoice but never sends it", async () => {
+      const dee = await one("INSERT INTO clients (account_id, name, email) VALUES ($1, 'Dee Deposit', 'dee@a.example.test') RETURNING id", [accountA]);
+      const e = await draft(dee);
+      await admin.query(
+        `UPDATE estimates SET deposit_required = true, deposit_type = 'fixed', deposit_fixed_cents = 10000, deposit_cents = 10000,
+                status = 'sent', sent_at = now() WHERE id = $1`,
+        [e.estimate_id],
+      );
+      const emailsBefore = delivery.emails.length;
+      const textsBefore = delivery.texts;
+      const out = await call("record_customer_decision", { estimate_id: e.estimate_id, decision: "approved" });
+      expect(out.isError, JSON.stringify(out.body)).toBe(false);
+      expect(out.body.deposit_invoice_id).toMatch(UUID);
+      // The route's auto-send was skipped for the connector (app users get "sent" or another outcome).
+      expect(out.body.deposit_request).toBe("held");
+      const inv = (await admin.query("SELECT status, sent_at FROM invoices WHERE id = $1", [out.body.deposit_invoice_id])).rows[0];
+      expect(inv).toEqual({ status: "draft", sent_at: null });
+      expect(delivery.emails.length).toBe(emailsBefore);
+      expect(delivery.texts).toBe(textsBefore);
+    });
+
+    it("change_estimate_status expires a sent estimate", async () => {
+      const e = await draft(clientA);
+      await admin.query("UPDATE estimates SET status = 'sent', sent_at = now() WHERE id = $1", [e.estimate_id]);
+      const out = await call("change_estimate_status", { estimate_id: e.estimate_id, status: "expired" });
+      expect(out.isError, JSON.stringify(out.body)).toBe(false);
+      expect((await admin.query("SELECT status FROM estimates WHERE id = $1", [e.estimate_id])).rows[0].status).toBe("expired");
+    });
+
+    it("send_estimate files an approval, sends by email after the code, and marks it sent", async () => {
+      const sal = await one("INSERT INTO clients (account_id, name, email) VALUES ($1, 'Sal Send', 'sal@a.example.test') RETURNING id", [accountA]);
+      const e = await draft(sal);
+      const early = await call("send_estimate", { estimate_id: e.estimate_id });
+      expect(early.isError).toBe(true);
+      expect(early.body.error).toMatch(/^Before you can send: Enter person-hours for "Deck boards"/);
+      await completeBaseline(e.estimate_id);
+      const req = await call("send_estimate", { estimate_id: e.estimate_id });
+      expect(req.isError, JSON.stringify(req.body)).toBe(false);
+      expect(req.body.approval_id).toMatch(UUID);
+      estimateSends.push(e.estimate_id);
+      expect(delivery.emails.map((m) => m.to)).not.toContain("sal@a.example.test");
+      const out = await call("approve_request", { approval_id: req.body.approval_id, code: codeFor(req.body.approval_id) });
+      expect(out.isError, JSON.stringify(out.body)).toBe(false);
+      expect(out.body.approval, JSON.stringify(out.body)).toMatchObject({ status: "approved" });
+      expect(delivery.emails.map((m) => m.to)).toContain("sal@a.example.test");
+      expect((await admin.query("SELECT status FROM estimates WHERE id = $1", [e.estimate_id])).rows[0].status).toBe("sent");
+    });
+
+    it("a send_estimate whose recipient changes after the approval check is refused by the route under lock", async () => {
+      const ria = await one("INSERT INTO clients (account_id, name, email) VALUES ($1, 'Ria Race', 'ria@a.example.test') RETURNING id", [accountA]);
+      const e = await draft(ria);
+      await completeBaseline(e.estimate_id);
+      const req = await call("send_estimate", { estimate_id: e.estimate_id });
+      expect(req.isError, JSON.stringify(req.body)).toBe(false);
+      estimateSends.push(e.estimate_id);
+      const emailsBefore = delivery.emails.length;
+      Object.assign(beforeRoute, {
+        path: new RegExp(`^/api/v1/estimates/${e.estimate_id}/send$`),
+        fn: async () => {
+          await admin.query("UPDATE clients SET email = 'ria@b.example.test' WHERE id = $1", [ria]);
+        },
+      });
+      const out = await call("approve_request", { approval_id: req.body.approval_id, code: codeFor(req.body.approval_id) });
+      expect(out.body.approval).toMatchObject({ status: "failed", error: "It changed since the request; ask again" });
+      expect(delivery.emails.length).toBe(emailsBefore);
+      expect((await admin.query("SELECT status FROM estimates WHERE id = $1", [e.estimate_id])).rows[0].status).toBe("draft");
+    });
+
+    it("send_estimate refuses before filing when the customer cannot be reached", async () => {
+      const mute = await one("INSERT INTO clients (account_id, name) VALUES ($1, 'Mo Mute') RETURNING id", [accountA]);
+      const e = await draft(mute);
+      const out = await call("send_estimate", { estimate_id: e.estimate_id });
+      expect(out.isError).toBe(true);
+      expect(out.body.error).toMatch(/no email or phone/);
+    });
+
+    it("delete_estimate deletes after approval; an edit after filing is refused", async () => {
+      const e = await draft(clientA);
+      const req = await call("delete_estimate", { estimate_id: e.estimate_id });
+      expect(req.isError, JSON.stringify(req.body)).toBe(false);
+      const out = await call("approve_request", { approval_id: req.body.approval_id, code: codeFor(req.body.approval_id) });
+      expect(out.body.approval, JSON.stringify(out.body)).toMatchObject({ status: "approved" });
+      expect((await admin.query("SELECT count(*)::int AS n FROM estimates WHERE id = $1", [e.estimate_id])).rows[0].n).toBe(0);
+      expectAttributed((await auditRows("estimate", e.estimate_id)).filter((a) => a.action === "delete"));
+
+      const kept = await draft(clientA);
+      const req2 = await call("delete_estimate", { estimate_id: kept.estimate_id });
+      await admin.query("UPDATE estimates SET updated_at = now() + interval '1 second' WHERE id = $1", [kept.estimate_id]);
+      const refused = await call("approve_request", { approval_id: req2.body.approval_id, code: codeFor(req2.body.approval_id) });
+      expect(refused.isError).toBe(true);
+      expect(refused.body.error).toBe("It changed since the request; ask again");
+      expect((await admin.query("SELECT count(*)::int AS n FROM estimates WHERE id = $1", [kept.estimate_id])).rows[0].n).toBe(1);
+    });
+  });
+
   describe("expense tools", () => {
     const ex: Record<string, string> = {};
 
@@ -1825,13 +2061,15 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     });
   });
 
-  it("every loopback call carried the caller's client name; the only sends were approved invoices", () => {
+  it("every loopback call carried the caller's client name; the only sends were approved invoices and estimates", () => {
     expect(internalCalls.length).toBeGreaterThan(8);
     const sends = internalCalls.filter((c) => /send|sms|email|portal|outbox/.test(c.path));
     // inv.raced reached the route after approval and was refused there (409, nothing sent).
     expect(sends.map((c) => c.path)).toEqual([
       `/api/v1/invoices/${inv.sent}/send`, `/api/v1/invoices/${inv.raced}/send`, `/api/v1/invoices/${inv.logged}/send`,
+      ...estimateSends.map((id) => `/api/v1/estimates/${id}/send`),
     ]);
+    expect(estimateSends).toHaveLength(2);
     for (const c of internalCalls) {
       expect(c.client).toBe(CLIENT);
       expect(c.path).toMatch(/^\/api\/v1\//);

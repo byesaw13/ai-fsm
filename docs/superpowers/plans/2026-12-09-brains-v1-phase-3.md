@@ -41,7 +41,7 @@
 | 3e | Vault and documents | `create_vault_item`, `get_vault_upload_link` (one-time, about 15 minutes, to `/api/v1/vault-items/[itemId]/media`), `attach_document` (client, job or property) |
 | 3f | Scoreboard and weekly runs | `get_scoreboard`; Friday grade and CFO weekly skills in `dovetails-brains`, scheduled after Nick confirms their configs |
 
-Each PR gets its own detailed task list in this file before it starts. 3a is below.
+Each PR gets its own detailed task list in this file before it starts. 3a is below. 3b shipped as TASK-270 (`docs/backlog/TASK-270-requests-and-estimates-tools.md`); its scope list stands in for a task list. Status: 3a live 2026-12-09; 3b in review.
 
 ---
 

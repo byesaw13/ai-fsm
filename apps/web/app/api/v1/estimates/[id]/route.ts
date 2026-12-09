@@ -1,4 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  enforceRevision,
+  estimateRevision,
+  expectedRevision,
+  RevisionConflict,
+  revisionConflictResponse,
+} from "@/lib/approvals/revision";
 import { z } from "zod";
 import { withAuth, withRole } from "@/lib/auth/middleware";
 import { withEstimateContext } from "@/lib/estimates/db";
@@ -249,13 +256,17 @@ export const PATCH = withRole(["owner", "admin"], async (request: NextRequest, s
 
 export const DELETE = withRole(["owner"], async (request: NextRequest, session) => {
   const id = getPathId(request.nextUrl.pathname);
+  // delete_estimate approval (TASK-270): refuse if it changed since the request.
+  const expected = expectedRevision(request);
 
   try {
-    await withEstimateContext(session, (client) =>
-      deleteEstimateById(client, id, session)
-    );
+    await withEstimateContext(session, async (client) => {
+      await enforceRevision(expected, () => estimateRevision(client, session.accountId, id, "update"));
+      await deleteEstimateById(client, id, session);
+    });
     return NextResponse.json({ deleted: true });
   } catch (error) {
+    if (error instanceof RevisionConflict) return revisionConflictResponse(session.traceId);
     const err = error as Error & { code?: string };
     if (err.code === "NOT_FOUND") {
       return NextResponse.json(
