@@ -46,6 +46,7 @@ const EXPECTED_WRITE = [
   "create_commitment",
   "create_client",
   "create_property",
+  "update_client",
   "create_invoice",
   "create_deposit_invoice",
   "create_progress_invoice",
@@ -70,7 +71,7 @@ const EXPECTED_WRITE = [
 const EXPECTED_PUSH = ["notify_owner"];
 
 describe("tool registry", () => {
-  it("exposes exactly the twenty-five read tools, thirty-one write tools and notify_owner", () => {
+  it("exposes exactly the twenty-five read tools, thirty-two write tools and notify_owner", () => {
     expect(readTools.map((t) => t.name).sort()).toEqual([...EXPECTED].sort());
     expect(writeTools.map((t) => t.name).sort()).toEqual([...EXPECTED_WRITE].sort());
     expect(pushTools.map((t) => t.name)).toEqual(EXPECTED_PUSH);
