@@ -31,6 +31,15 @@ vi.mock("next/headers", () => ({
   }),
   headers: async () => new Headers(),
 }));
+// Owner pushes are captured, not sent: the approval code is only in the push.
+const pushed = vi.hoisted(() => ({ calls: [] as Array<{ userIds: string[]; input: any }> }));
+vi.mock("../../push/send", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../push/send")>()),
+  sendPushToUsers: async (_accountId: string, userIds: string[], input: unknown) => {
+    pushed.calls.push({ userIds, input });
+    return userIds.length;
+  },
+}));
 
 import { POST as MCP_POST } from "../../../app/api/mcp/route";
 import { POST as ESTIMATES_POST } from "../../../app/api/v1/estimates/route";
@@ -40,6 +49,10 @@ import { POST as BULK_VISITS_POST } from "../../../app/api/v1/jobs/[id]/visits/b
 import { PATCH as PRICING_PATCH } from "../../../app/api/v1/pricing/settings/route";
 import { PATCH as PRICE_BOOK_PATCH } from "../../../app/api/v1/price-book/[id]/route";
 import { POST as NOTES_POST } from "../../../app/api/v1/properties/[id]/notes/route";
+import { GET as APPROVALS_GET } from "../../../app/api/v1/approvals/route";
+import { GET as APPROVAL_GET } from "../../../app/api/v1/approvals/[id]/route";
+import { POST as APPROVE_POST } from "../../../app/api/v1/approvals/[id]/approve/route";
+import { POST as DENY_POST } from "../../../app/api/v1/approvals/[id]/deny/route";
 import { POST as RELEASE_NOTICES_POST } from "../../../app/api/v1/visits/[id]/release-notices/route";
 import { createSession } from "../../auth/session";
 import { INTERNAL_SECRET_HEADER, internalApiSecret } from "../../auth/service-token";
@@ -66,6 +79,10 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ["PATCH", /^\/api\/v1\/pricing\/settings$/, PRICING_PATCH],
   ["PATCH", /^\/api\/v1\/price-book\/[^/]+$/, PRICE_BOOK_PATCH],
   ["POST", /^\/api\/v1\/properties\/[^/]+\/notes$/, NOTES_POST],
+  ["GET", /^\/api\/v1\/approvals$/, APPROVALS_GET],
+  ["GET", /^\/api\/v1\/approvals\/[^/]+$/, APPROVAL_GET],
+  ["POST", /^\/api\/v1\/approvals\/[^/]+\/approve$/, APPROVE_POST],
+  ["POST", /^\/api\/v1\/approvals\/[^/]+\/deny$/, DENY_POST],
 ];
 
 /** Every loopback request a write tool made (method, path, client header). */
@@ -94,14 +111,36 @@ async function loopbackFetch(input: string | URL | Request, init?: RequestInit):
 const mcpFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> =>
   MCP_POST(new Request(input, init));
 
-async function call(name: string, args: Record<string, unknown>) {
+async function connect(clientName: string) {
   const client = new Client({ name: "write-it", version: "0.0.0" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(URL_MCP), {
       fetch: mcpFetch,
-      requestInit: { headers: { authorization: `Bearer ${TOKEN}`, "x-mcp-client": CLIENT } },
+      requestInit: { headers: { authorization: `Bearer ${TOKEN}`, "x-mcp-client": clientName } },
     }),
   );
+  return client;
+}
+
+async function listToolNames(clientName: string): Promise<string[]> {
+  const client = await connect(clientName);
+  try {
+    return (await client.listTools()).tools.map((t) => t.name);
+  } finally {
+    await client.close();
+  }
+}
+
+/** The one-time code from the newest approval push for this request. */
+function codeFor(approvalId: string): string {
+  const push = [...pushed.calls].reverse().find((c) => c.input.approvalId === approvalId);
+  const m = /Code (\d{6})$/.exec(push?.input.body ?? "");
+  if (!m) throw new Error(`no approval push for ${approvalId}`);
+  return m[1];
+}
+
+async function call(name: string, args: Record<string, unknown>) {
+  const client = await connect(CLIENT);
   try {
     const result = await client.callTool({ name, arguments: args });
     const text = (result.content as Array<{ text: string }>)[0].text;
@@ -247,8 +286,8 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     globalThis.fetch = realFetch;
     process.env = savedEnv;
     await admin.query(
-      `UPDATE price_book SET name = $2, default_price_cents = $3 WHERE id = $1`,
-      [priceBookId, priceBookBefore.name, priceBookBefore.default_price_cents],
+      `UPDATE price_book SET name = $2, default_price_cents = $3, notes = $4 WHERE id = $1`,
+      [priceBookId, priceBookBefore.name, priceBookBefore.default_price_cents, priceBookBefore.notes],
     );
     for (const t of ["communications_log", "audit_log", "workflow_events", "attention_events", "property_notes"]) {
       await admin.query(`DELETE FROM ${t} WHERE account_id IN ($1, $2)`, [accountA, accountB]);
@@ -579,21 +618,129 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     expect(JSON.stringify(r.body)).not.toMatch(/database is down/);
   });
 
-  it("update_pricing_setting changes the setting through PATCH /api/v1/pricing/settings", async () => {
+  it("update_pricing_setting returns awaiting_approval and the setting is unchanged", async () => {
+    const before = (await admin.query(
+      "SELECT minimum_service_fee_cents, to_json(updated_at) #>> '{}' AS updated_at FROM business_pricing_settings WHERE account_id = $1",
+      [accountA],
+    )).rows[0];
     const r = await call("update_pricing_setting", { minimum_service_fee_cents: 17500 });
     expect(r.isError).toBe(false);
-    expect(r.body.settings.minimum_service_fee_cents).toBe(17500);
+    expect(r.body).toEqual({
+      approval_id: expect.stringMatching(UUID),
+      status: "awaiting_approval",
+      summary: "Change minimum service fee",
+      expires_at: expect.any(String),
+    });
+    const after = (await admin.query(
+      "SELECT minimum_service_fee_cents, to_json(updated_at) #>> '{}' AS updated_at FROM business_pricing_settings WHERE account_id = $1",
+      [accountA],
+    )).rows[0];
+    expect(after).toEqual(before);
+    const { rows } = await admin.query(
+      "SELECT tool_name, risk, entity_type, summary_body, revision, requested_by_client FROM approval_requests WHERE id = $1",
+      [r.body.approval_id],
+    );
+    expect(rows[0]).toEqual({
+      tool_name: "update_pricing_setting",
+      risk: "pricing",
+      entity_type: "pricing_settings",
+      summary_body: `minimum service fee $${(before.minimum_service_fee_cents / 100).toFixed(2)} → $175.00`,
+      revision: before.updated_at,
+      requested_by_client: CLIENT,
+    });
+    // The owner got the push, with the code.
+    expect(codeFor(r.body.approval_id)).toMatch(/^\d{6}$/);
+  });
+
+  it("a pricing request lists every changed field; bad or no-op input files nothing", async () => {
+    const r = await call("update_pricing_setting", {
+      labor_billing_cents_per_hour: 12000, margin_floor_pct: 0.35, labor_cost_cents_per_hour: 4000,
+    });
+    expect(r.isError).toBe(false);
+    expect(r.body.summary).toBe("Change pricing settings");
+    const { rows } = await admin.query("SELECT summary_body FROM approval_requests WHERE id = $1", [r.body.approval_id]);
+    // labor cost is unchanged (4000), so it is not listed.
+    expect(rows[0].summary_body).toMatch(/^labor billing \$110\.00\/h → \$120\.00\/h · margin floor 30% → 35%$/);
+
+    const count = async () =>
+      Number((await admin.query("SELECT count(*) FROM approval_requests WHERE account_id = $1", [accountA])).rows[0].count);
+    const n = await count();
+    const bad = await call("update_pricing_setting", { labor_billing_cents_per_hour: 1000 });
+    expect(bad.isError).toBe(true);
+    expect(bad.body.error).toMatch(/Billing rate must be at least the cost/);
+    const same = await call("update_pricing_setting", { labor_cost_cents_per_hour: 4000 });
+    expect(same.isError).toBe(true);
+    expect(same.body.error).toBe("No change: those are already the current values");
+    expect(await count()).toBe(n);
+  });
+
+  it("approve_request with the wrong code → isError \"Wrong code\"", async () => {
+    const r = await call("update_pricing_setting", { minimum_service_fee_cents: 18000 });
+    const code = codeFor(r.body.approval_id);
+    const wrong = code === "000000" ? "111111" : "000000";
+    const out = await call("approve_request", { approval_id: r.body.approval_id, code: wrong });
+    expect(out.isError).toBe(true);
+    expect(out.body.error).toBe("Wrong code");
+    const { rows } = await admin.query(
+      "SELECT minimum_service_fee_cents FROM business_pricing_settings WHERE account_id = $1",
+      [accountA],
+    );
+    expect(rows[0].minimum_service_fee_cents).not.toBe(18000);
+    const status = await call("get_approval_status", { approval_id: r.body.approval_id });
+    expect(status.body.approval.status).toBe("pending");
+  });
+
+  it("approve_request with the code applies it", async () => {
+    const r = await call("update_pricing_setting", { minimum_service_fee_cents: 17500 });
+    const out = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+    expect(out.isError).toBe(false);
+    expect(out.body.approval).toMatchObject({ id: r.body.approval_id, status: "approved", decided_via: "chat_code" });
+    expect(out.body.approval.result.settings.minimum_service_fee_cents).toBe(17500);
+    expect(JSON.stringify(out.body)).not.toMatch(/code_hash|"input"/);
     const { rows } = await admin.query(
       "SELECT minimum_service_fee_cents FROM business_pricing_settings WHERE account_id = $1",
       [accountA],
     );
     expect(rows[0].minimum_service_fee_cents).toBe(17500);
-    const audit = await auditRows("account", accountA);
-    expectAttributed(audit);
+    expectAttributed(await auditRows("account", accountA));
 
-    const bad = await call("update_pricing_setting", { labor_billing_cents_per_hour: 1000 });
-    expect(bad.isError).toBe(true);
-    expect(bad.body.error).toMatch(/Billing rate must be at least the cost/);
+    const again = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+    expect(again.isError).toBe(true);
+    expect(again.body.error).toBe("This request is already approved");
+
+    const status = await call("get_approval_status", { approval_id: r.body.approval_id });
+    expect(status.body.approval).toMatchObject({ id: r.body.approval_id, status: "approved", tool_name: "update_pricing_setting" });
+    expect(JSON.stringify(status.body)).not.toMatch(/code_hash|"input"/);
+    const approved = await call("list_approval_requests", { status: "approved" });
+    expect(approved.body.approvals.map((a: { id: string }) => a.id)).toContain(r.body.approval_id);
+    const pending = await call("list_approval_requests", {});
+    expect(pending.body.approvals.every((a: { status: string }) => a.status === "pending")).toBe(true);
+    expect(pending.body.approvals.map((a: { id: string }) => a.id)).not.toContain(r.body.approval_id);
+  });
+
+  it("deny_request denies a waiting request and nothing changes", async () => {
+    const r = await call("update_pricing_setting", { minimum_service_fee_cents: 19900 });
+    const out = await call("deny_request", { approval_id: r.body.approval_id });
+    expect(out.isError).toBe(false);
+    expect(out.body.approval).toMatchObject({ id: r.body.approval_id, status: "denied", decided_via: "chat_code" });
+    const { rows } = await admin.query(
+      "SELECT minimum_service_fee_cents FROM business_pricing_settings WHERE account_id = $1",
+      [accountA],
+    );
+    expect(rows[0].minimum_service_fee_cents).toBe(17500);
+    const late = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+    expect(late.body.error).toBe("This request is already denied");
+  });
+
+  it("dovetails-os listing has no approve_request", async () => {
+    const dos = await listToolNames("dovetails-os");
+    expect(dos).toHaveLength(27);
+    for (const name of ["approve_request", "deny_request", "list_approval_requests", "get_approval_status"]) {
+      expect(dos).not.toContain(name);
+    }
+    expect(dos).toContain("update_pricing_setting");
+    const other = await listToolNames(CLIENT);
+    expect(other).toEqual(expect.arrayContaining(["approve_request", "deny_request", "list_approval_requests", "get_approval_status"]));
   });
 
   it("PATCH /api/v1/price-book/[id] is owner-only (the book is shared across accounts)", async () => {
@@ -620,16 +767,30 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     expect(rows[0].name).not.toBe("admin edit");
   });
 
-  it("update_price_book_item edits a service through the new PATCH /api/v1/price-book/[id]", async () => {
+  it("update_price_book_item files an approval request; approving it edits the service via PATCH /api/v1/price-book/[id]", async () => {
     const min = Number(priceBookBefore.price_min_cents);
     const r = await call("update_price_book_item", { id: priceBookId, name: "Accent wall painting (IT)", default_price_cents: min });
     expect(r.isError).toBe(false);
-    const { rows } = await admin.query("SELECT name, default_price_cents FROM price_book WHERE id = $1", [priceBookId]);
+    expect(r.body).toMatchObject({ status: "awaiting_approval", summary: `Change price-book item ${priceBookBefore.code}` });
+    const filed = await admin.query(
+      "SELECT entity_type, entity_id, summary_body, revision FROM approval_requests WHERE id = $1",
+      [r.body.approval_id],
+    );
+    expect(filed.rows[0]).toMatchObject({ entity_type: "price_book", entity_id: priceBookId });
+    expect(filed.rows[0].summary_body).toContain(`name "${priceBookBefore.name}" → "Accent wall painting (IT)"`);
+    expect(filed.rows[0].revision).toEqual(expect.any(String));
+    let { rows } = await admin.query("SELECT name FROM price_book WHERE id = $1", [priceBookId]);
+    expect(rows[0].name).toBe(priceBookBefore.name);
+
+    const out = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+    expect(out.isError).toBe(false);
+    ({ rows } = await admin.query("SELECT name, default_price_cents FROM price_book WHERE id = $1", [priceBookId]));
     expect(rows[0]).toEqual({ name: "Accent wall painting (IT)", default_price_cents: min });
     const audit = await auditRows("price_book", priceBookId);
     expect(audit[0].new_value).toEqual({ name: "Accent wall painting (IT)", default_price_cents: min });
     expectAttributed(audit);
 
+    // Bad input is refused before anything is filed.
     const bad = await call("update_price_book_item", { id: priceBookId, price_min_cents: 100, price_max_cents: 50 });
     expect(bad.isError).toBe(true);
     expect(bad.body.error).toBe("Maximum price cannot be below the minimum price");
@@ -639,6 +800,16 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       id: priceBookId, labor_hours_low: 1, labor_hours_high: 2, labor_hours_typical: 3,
     });
     expect(hours.body.error).toBe("Typical labor hours must be within low and high");
+    const same = await call("update_price_book_item", { id: priceBookId, name: "Accent wall painting (IT)" });
+    expect(same.body.error).toBe("No change: those are already the current values");
+  });
+
+  it("a price-book request whose service changed since is refused at approval", async () => {
+    const r = await call("update_price_book_item", { id: priceBookId, notes: `IT stale check ${randomUUID()}` });
+    await admin.query("UPDATE price_book SET updated_at = now() + interval '1 second' WHERE id = $1", [priceBookId]);
+    const out = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+    expect(out.isError).toBe(true);
+    expect(out.body.error).toBe("It changed since the request; ask again");
   });
 
   it("add_note adds an office note through POST /api/v1/properties/[id]/notes, now audited", async () => {

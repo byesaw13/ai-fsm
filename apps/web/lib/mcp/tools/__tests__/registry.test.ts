@@ -23,6 +23,8 @@ const EXPECTED = [
   "events_since",
   "search_job_outcomes",
   "draft_estimate",
+  "list_approval_requests",
+  "get_approval_status",
 ];
 
 const EXPECTED_WRITE = [
@@ -33,12 +35,14 @@ const EXPECTED_WRITE = [
   "update_pricing_setting",
   "update_price_book_item",
   "add_note",
+  "approve_request",
+  "deny_request",
 ];
 
 const EXPECTED_PUSH = ["notify_owner"];
 
 describe("tool registry", () => {
-  it("exposes exactly the nineteen read tools, seven write tools and notify_owner", () => {
+  it("exposes exactly the twenty-one read tools, nine write tools and notify_owner", () => {
     expect(readTools.map((t) => t.name).sort()).toEqual([...EXPECTED].sort());
     expect(writeTools.map((t) => t.name).sort()).toEqual([...EXPECTED_WRITE].sort());
     expect(pushTools.map((t) => t.name)).toEqual(EXPECTED_PUSH);
@@ -67,6 +71,9 @@ describe("tool registry", () => {
       }
     }
     expect(CUSTOMER_SEND_PATH.test("/api/v1/estimates/x/send")).toBe(true);
+    for (const t of readTools) {
+      for (const route of t.routes ?? []) expect(route).toMatch(/^GET \/api\/v1\//);
+    }
   });
 
   it("every tool has unique name, description, and a valid zod input shape", () => {

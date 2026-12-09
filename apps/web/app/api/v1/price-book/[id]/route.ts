@@ -5,6 +5,7 @@ import type { AuthSession } from "@/lib/auth/middleware";
 import { withDbSession } from "@/lib/db";
 import { appendAuditLog } from "@/lib/db/audit";
 import { logger } from "@/lib/logger";
+import { priceBookPatchError } from "@/lib/pricing/price-book-patch";
 
 export const dynamic = "force-dynamic";
 
@@ -74,28 +75,8 @@ export const PATCH = withRole(["owner"], async (request: NextRequest, session: A
       if (!before[0]) return null;
       const old = before[0];
 
-      const next = { ...old, ...patch };
-      const min = Number(next.price_min_cents);
-      if (next.price_max_cents != null && Number(next.price_max_cents) < min) {
-        return { error: "Maximum price cannot be below the minimum price" };
-      }
-      const max = next.price_max_cents == null ? null : Number(next.price_max_cents);
-      if (next.default_price_cents != null) {
-        const def = Number(next.default_price_cents);
-        if (def < min || (max != null && def > max)) {
-          return { error: "Default price must be within the minimum and maximum price" };
-        }
-      }
-      const num = (v: unknown) => (v == null ? null : Number(v));
-      const low = num(next.labor_hours_low);
-      const typical = num(next.labor_hours_typical);
-      const high = num(next.labor_hours_high);
-      if (low != null && high != null && low > high) {
-        return { error: "Labor hours low cannot be above high" };
-      }
-      if (typical != null && ((low != null && typical < low) || (high != null && typical > high))) {
-        return { error: "Typical labor hours must be within low and high" };
-      }
+      const invalid = priceBookPatchError(old, patch);
+      if (invalid) return { error: invalid };
 
       const keys = COLUMNS.filter((c) => c in patch);
       const sets = keys.map((c, i) => `${c} = $${i + 2}`);

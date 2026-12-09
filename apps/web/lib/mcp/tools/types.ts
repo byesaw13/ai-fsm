@@ -46,6 +46,11 @@ export interface ToolModule {
   annotations: ToolAnnotations;
   /** Client slugs that must not see this tool. */
   hiddenFrom?: string[];
+  /**
+   * Set when the tool reads through GET /api/v1 routes (callRoute) instead of
+   * SQL: it then runs without a DB session, and `exec` throws if used.
+   */
+  routes?: string[];
   run(exec: Executor, ctx: Session, input: unknown): Promise<unknown>;
 }
 

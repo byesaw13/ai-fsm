@@ -22,6 +22,10 @@ const DOS_TOOLS = [
   "update_pricing_setting", "update_price_book_item", "add_note", "notify_owner",
 ];
 
+const APPROVAL_TOOLS = ["list_approval_requests", "get_approval_status", "approve_request", "deny_request"];
+const RISKY_SUFFIX =
+  "Needs the owner's approval: this files a request and pings the owner's phone; nothing happens until they approve. Before calling, tell the owner exactly who and what it affects.";
+
 describe("visibleTools", () => {
   it("keeps the DovetailsOS list exactly as today", () => {
     expect(DOS_CLIENT).toBe("dovetails-os");
@@ -31,7 +35,8 @@ describe("visibleTools", () => {
   it("shows other clients every non-hidden tool (no push tool until Task 9), plus every DOS-hidden tool", () => {
     const names = visibleTools("claude").map((t) => t.name);
     expect(names).not.toContain("notify_owner"); // Task 9 widens its clients
-    expect(names).toHaveLength(26);
+    expect(names).toHaveLength(30);
+    expect(names).toEqual(expect.arrayContaining(APPROVAL_TOOLS));
     for (const t of tools.filter((t) => t.hiddenFrom?.includes("dovetails-os"))) expect(names).toContain(t.name);
     for (const t of tools.filter((t) => t.kind !== "push")) {
       if (!t.hiddenFrom?.includes("claude")) expect(names).toContain(t.name);
@@ -39,11 +44,31 @@ describe("visibleTools", () => {
     expect(visibleTools(undefined).every((t) => t.kind !== "push")).toBe(true);
   });
 
+  it("approval tools are hidden from DovetailsOS; the pricing tools need approval", () => {
+    const dos = visibleTools("dovetails-os").map((t) => t.name);
+    for (const name of APPROVAL_TOOLS) {
+      expect(dos).not.toContain(name);
+      expect(tools.find((t) => t.name === name)?.hiddenFrom).toEqual(["dovetails-os"]);
+    }
+    for (const name of ["update_pricing_setting", "update_price_book_item"]) {
+      const t = tools.find((x) => x.name === name);
+      expect(t?.kind === "write" && t.risk).toBe("pricing");
+      expect(t?.kind === "write" && typeof t.readRevision).toBe("function");
+    }
+    const approve = tools.find((t) => t.name === "approve_request");
+    expect(approve?.description).toBe(
+      "Approve a waiting request with the 6-digit code from the owner's phone notification. Only the owner has the code; never guess or reuse one.",
+    );
+  });
+
   it("write tools are destructive and risky tools can summarize", () => {
     for (const t of tools) {
       if (t.kind === "write") {
         expect(t.annotations.destructiveHint).toBe(true);
-        if (t.risk) expect(typeof t.summarize).toBe("function");
+        if (t.risk) {
+          expect(typeof t.summarize).toBe("function");
+          expect(t.description.endsWith(" " + RISKY_SUFFIX)).toBe(true);
+        }
       }
     }
   });

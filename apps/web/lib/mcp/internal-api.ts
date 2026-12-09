@@ -63,14 +63,15 @@ function describeDetails(details: unknown): string {
 /**
  * Call an /api/v1 route as the owner, attributed to `client`.
  * A 4xx becomes a ToolUserError with the route's message; a 5xx or a network
- * failure becomes a plain Error (the caller sees only a trace id).
+ * failure becomes a plain Error (the caller sees only a trace id). A 409 gets a
+ * re-read hint unless `plainConflict` (the approvals routes' 409s are final).
  */
 export async function callInternalApi(
   client: string,
   method: InternalMethod,
   path: string,
   body: unknown,
-  opts: { traceId: string; accountId: string; allowCustomerSend?: boolean },
+  opts: { traceId: string; accountId: string; allowCustomerSend?: boolean; plainConflict?: boolean },
 ): Promise<{ status: number; json: unknown }> {
   if (!path.startsWith("/api/v1/") || path.includes("..") || (CUSTOMER_SEND_PATH.test(path) && !opts.allowCustomerSend)) {
     throw new Error(`write tool path not allowed: ${path}`);
@@ -101,7 +102,7 @@ export async function callInternalApi(
     if (json === undefined || json === null) throw new Error(`${method} ${path} returned ${res.status} without JSON`);
     return { status: res.status, json };
   }
-  if (res.status === 409) {
+  if (res.status === 409 && !opts.plainConflict) {
     throw new ToolUserError(
       `${routeMessage(json, res.status)} (it changed since you read it: read it again, then retry with the new updated_at)`,
     );

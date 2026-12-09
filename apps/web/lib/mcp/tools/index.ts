@@ -18,6 +18,8 @@ import priceEstimate from "./price-estimate";
 import eventsSince from "./events-since";
 import searchJobOutcomes from "./search-job-outcomes";
 import draftEstimate from "./draft-estimate";
+import listApprovalRequests from "./list-approval-requests";
+import getApprovalStatus from "./get-approval-status";
 import createDraftEstimate from "./write/create-draft-estimate";
 import updateEstimateLines from "./write/update-estimate-lines";
 import setOwnerAdjustment from "./write/set-owner-adjustment";
@@ -25,9 +27,11 @@ import bookVisit from "./write/book-visit";
 import updatePricingSetting from "./write/update-pricing-setting";
 import updatePriceBookItem from "./write/update-price-book-item";
 import addNote from "./write/add-note";
+import approveRequest from "./write/approve-request";
+import denyRequest from "./write/deny-request";
 import notifyOwner from "./write/notify-owner";
 
-/** Read-only tools: run in a read-only, RLS-scoped transaction. */
+/** Read-only tools: run in a read-only, RLS-scoped transaction (or, with `routes`, through GET /api/v1). */
 export const readTools: ToolModule[] = [
   searchClients,
   getClientSummary,
@@ -48,6 +52,8 @@ export const readTools: ToolModule[] = [
   eventsSince,
   searchJobOutcomes,
   draftEstimate,
+  listApprovalRequests,
+  getApprovalStatus,
 ];
 
 /** Write tools: call /api/v1 routes only (never SQL), destructiveHint: true. */
@@ -59,6 +65,8 @@ export const writeTools: WriteToolModule[] = [
   updatePricingSetting,
   updatePriceBookItem,
   addNote,
+  approveRequest,
+  denyRequest,
 ];
 
 /** Push tools: reach owner users only (never a customer); DovetailsOS only. */
