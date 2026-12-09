@@ -23,6 +23,9 @@ export interface PushMessage {
   actions?: { action: "approve" | "deny"; title: string }[];
 }
 
+/** Same-origin app path only: no "//" or "/\\" prefix, no whitespace or backslashes (browsers strip/convert those, giving off-origin URLs). */
+export const SAFE_PATH_RE = /^\/(?![\/\\])[^\s\\]*$/;
+
 const TITLE_MAX = 80;
 const BODY_MAX = 180;
 
@@ -37,7 +40,7 @@ function clamp(s: string, max: number): string {
  * silently collapse. Returns the object; callers JSON.stringify for transport.
  */
 export function buildPushPayload(input: PushInput): PushMessage {
-  const url = input.url && input.url.startsWith("/") ? input.url : "/";
+  const url = input.url && SAFE_PATH_RE.test(input.url) ? input.url : "/";
   const msg: PushMessage = {
     title: clamp(input.title || "Dovetails", TITLE_MAX),
     body: clamp(input.body ?? "", BODY_MAX),

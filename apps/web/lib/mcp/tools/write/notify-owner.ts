@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withDbSession } from "../../../db";
 import { appendAuditLog } from "../../../db/audit";
+import { SAFE_PATH_RE } from "../../../push/payload";
 import { sendPushToUsers } from "../../../push/send";
 import { ToolUserError, type PushToolModule, type Session } from "../types";
 
 /** Clients that may nudge the owner: the DovetailsOS service and Claude. Other connector apps cannot. */
-export const NOTIFY_CLIENT = "dovetails-os";
-const NOTIFY_CLIENTS = [NOTIFY_CLIENT, "claude"];
+const NOTIFY_CLIENTS = ["dovetails-os", "claude"];
 const MAX_PER_10_MIN = 3;
 const MAX_PER_DAY = 24;
 
@@ -18,7 +18,7 @@ const inputShape = {
   url: z
     .string()
     .max(200)
-    .refine((u) => u.startsWith("/") && !u.startsWith("//"), "url must be an app path starting with a single /")
+    .regex(SAFE_PATH_RE, "url must be an app path starting with a single /, with no backslashes or whitespace")
     .optional()
     .describe("App path to open on tap, starting with / (for example /jobs). Ignored when message_id is given"),
 };

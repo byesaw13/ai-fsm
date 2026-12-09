@@ -165,6 +165,13 @@ describe.skipIf(!enabled)("notify_owner (ai_fsm_web role)", () => {
     expect(pushed.calls).toHaveLength(0);
   });
 
+  it.each([["/\\evil.example"], ["/\t/evil.example"], ["/\n/evil.example"]])("url %j is invalid arguments", async (url) => {
+    const r = await call({ title: good.title, body: good.body, url }, "claude");
+    expect(r.isError).toBe(true);
+    expect(r.body.error).toMatch(/Invalid arguments/);
+    expect(pushed.calls).toHaveLength(0);
+  });
+
   it("no message_id and no url taps '/'; message_id wins over url", async () => {
     await admin.query("DELETE FROM audit_log WHERE account_id = $1", [account]); // stay under the 3-per-10-minutes cap
     await call({ title: good.title, body: good.body }, "claude");

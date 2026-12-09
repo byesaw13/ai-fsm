@@ -45,4 +45,11 @@ describe("buildPushPayload", () => {
     expect("actions" in p).toBe(false);
     expect("approvalId" in p.data).toBe(false);
   });
+
+  it.each([["/\\evil.example"], ["/\t/evil.example"], ["/\n/evil.example"], ["//evil.example"], ["https://evil.example"]])(
+    "falls back to / for off-origin url %j",
+    (url) => {
+      expect(buildPushPayload({ title: "Hi", url }).data.url).toBe("/");
+    },
+  );
 });
