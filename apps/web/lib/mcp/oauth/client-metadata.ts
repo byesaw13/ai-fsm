@@ -69,6 +69,7 @@ export function canonicalRedirectUri(registered: readonly string[], requested: s
     return null;
   }
   if (!isLoopback(req) || req.username || req.password || requested.includes("#")) return null;
+  const matches: URL[] = [];
   for (const candidate of registered) {
     let reg: URL;
     try {
@@ -77,10 +78,14 @@ export function canonicalRedirectUri(registered: readonly string[], requested: s
       continue;
     }
     if (!isLoopback(reg) || reg.pathname !== req.pathname || reg.search !== req.search) continue;
-    const host = reg.hostname.startsWith("[") || !reg.hostname.includes(":") ? reg.hostname : `[${reg.hostname}]`;
-    return `http://${host}${req.port ? `:${req.port}` : ""}${reg.pathname}${reg.search}`;
+    matches.push(reg);
   }
-  return null;
+  // Keep the requested host when it was registered (a client may register both
+  // 127.0.0.1 and [::1]); rewrite the host only when none matches.
+  const reg = matches.find((m) => m.hostname === req.hostname) ?? matches[0];
+  if (!reg) return null;
+  const host = reg.hostname.startsWith("[") || !reg.hostname.includes(":") ? reg.hostname : `[${reg.hostname}]`;
+  return `http://${host}${req.port ? `:${req.port}` : ""}${reg.pathname}${reg.search}`;
 }
 
 /** True when canonicalRedirectUri accepts the requested redirect. */

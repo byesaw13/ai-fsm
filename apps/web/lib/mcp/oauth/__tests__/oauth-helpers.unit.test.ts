@@ -59,6 +59,10 @@ describe("redirect URI matching", () => {
     expect(canonicalRedirectUri(registered, "http://localhost:5555/cb?x=1")).toBe("http://127.0.0.1:5555/cb?x=1");
     expect(canonicalRedirectUri(["http://localhost:1/cb"], "http://127.0.0.1:9/cb")).toBe("http://localhost:9/cb");
     expect(canonicalRedirectUri(["http://[::1]:1/cb"], "http://127.0.0.1:9/cb")).toBe("http://[::1]:9/cb");
+    const both = ["http://127.0.0.1:4000/cb", "http://[::1]:4000/cb"];
+    expect(canonicalRedirectUri(both, "http://[::1]:5555/cb")).toBe("http://[::1]:5555/cb");
+    expect(canonicalRedirectUri(both, "http://127.0.0.1:5555/cb")).toBe("http://127.0.0.1:5555/cb");
+    expect(canonicalRedirectUri(both, "http://localhost:5555/cb")).toBe("http://127.0.0.1:5555/cb");
   });
 });
 
