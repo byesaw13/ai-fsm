@@ -1095,7 +1095,14 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
         [accountA, k.karen, null, title, status, ownerA],
       );
 
+    // These tests file several approvals; keep the suite under the per-hour
+    // cap (MAX_REQUESTS_PER_HOUR) by moving earlier requests out of the window.
+    const clearHourWindow = () =>
+      admin.query("UPDATE approval_requests SET created_at = created_at - interval '2 hours' WHERE account_id = $1", [accountA]);
+    afterAll(clearHourWindow);
+
     beforeAll(async () => {
+      await clearHourWindow();
       k.karen = await one("INSERT INTO clients (account_id, name, relationship_type) VALUES ($1, 'Kara Cleanup', 'realtor') RETURNING id", [accountA]);
       k.bob = await one("INSERT INTO clients (account_id, name) VALUES ($1, 'Bob Other') RETURNING id", [accountA]);
       k.prop = await one("INSERT INTO properties (account_id, client_id, address) VALUES ($1, $2, '30 Kendall Pond Rd #52') RETURNING id", [accountA, k.karen]);
@@ -1790,7 +1797,7 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       });
       const id = created.body.expense.id;
       const r = await call("delete_expense", { expense_id: id });
-      expect(r.isError).toBe(false);
+      expect(r.isError, JSON.stringify(r.body)).toBe(false);
       Object.assign(beforeRoute, {
         path: new RegExp(`^/api/v1/expenses/${id}$`),
         fn: () => admin.query("UPDATE expenses SET amount_cents = 2999, updated_at = now() + interval '1 second' WHERE id = $1", [id]),
