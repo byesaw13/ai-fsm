@@ -11,7 +11,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['**/__tests__/**/*.test.ts', '**/*.test.ts'],
+    include: ['**/__tests__/**/*.test.ts', '**/*.test.ts', '**/*.unit.test.tsx'],
     exclude: ['node_modules', '.next', '**/*.integration.test.ts'],
   },
 })

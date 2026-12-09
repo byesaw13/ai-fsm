@@ -26,6 +26,10 @@ export async function withExpenseContext<T>(
     await client.query("SELECT set_config('app.current_role', $1, true)", [
       session.role,
     ]);
+    // Service/MCP callers: audit rows record the client name (empty = cookie user).
+    await client.query("SELECT set_config('app.client', $1, true)", [
+      session.client ?? "",
+    ]);
     const result = await fn(client);
     await client.query("COMMIT");
     return result;

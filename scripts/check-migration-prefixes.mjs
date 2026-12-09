@@ -19,6 +19,7 @@ export const GRANDFATHERED = {
   153: ["153_booking_request_funnel.sql", "153_communications_outcome_received.sql"],
   162: ["162_expense_commercial_tag.sql", "162_materials_catalog_stats.sql"],
   175: ["175_capture_evidence.sql", "175_push_subscriptions.sql"],
+  231: ["231_approval_requests.sql", "231_mcp_oauth_redirect_uris.sql"],
 };
 
 export function groupMigrationFiles(filenames) {

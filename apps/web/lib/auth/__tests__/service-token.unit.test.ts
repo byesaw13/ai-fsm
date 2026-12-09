@@ -63,6 +63,15 @@ describe('resolveServiceSession', () => {
     expect(s?.traceId).toBe('trace-9')
   })
 
+  it('refuses any client name other than dovetails-os (the service token is DovetailsOS only)', async () => {
+    for (const other of ['claude', 'claude-code', 'chatgpt', 'dovetails-os-2']) {
+      expect(
+        await resolveServiceSession(req({ authorization: `Bearer ${TOKEN}`, 'x-mcp-client': other }), 't'),
+      ).toBeNull()
+    }
+    expect(mockQuery).not.toHaveBeenCalled()
+  })
+
   it('rejects a malformed x-mcp-client', async () => {
     for (const bad of ['Evil Client', 'a'.repeat(33), 'x:y', '']) {
       expect(

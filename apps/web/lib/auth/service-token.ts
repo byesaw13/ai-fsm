@@ -48,7 +48,12 @@ export function isServiceToken(presented: string): boolean {
   return !!expected && tokensMatch(presented, expected);
 }
 
-/** Audit client name for service-token calls that send no x-mcp-client. */
+/**
+ * The only client name a service-token session can have. The token is
+ * DovetailsOS's, and /api/mcp hides tools by client name, so a service-token
+ * caller may not claim another name (it would see every tool and be named
+ * as that app in approval pushes).
+ */
 export const DEFAULT_SERVICE_CLIENT = "dovetails-os";
 
 /**
@@ -91,10 +96,10 @@ export async function resolveServiceOwner(traceId: string): Promise<AuthSession>
  * session. Only lib/mcp/auth.ts calls this: /api/v1 routes (requireAuth) do
  * not accept the service token. Returns null unless
  * `Authorization: Bearer <DOVETAILS_OS_SERVICE_TOKEN>` matches (an unset,
- * empty, or under-32-character env var disables the login) and any
- * `x-mcp-client` header is a short lowercase slug. `client` is always set
- * (default "dovetails-os"), so every audit row names the caller. Throws only
- * when the token is valid but the owner is misconfigured.
+ * empty, or under-32-character env var disables the login) and the
+ * `x-mcp-client` header is absent or exactly "dovetails-os". `client` is
+ * always "dovetails-os". Throws only when the token is valid but the owner is
+ * misconfigured.
  */
 export async function resolveServiceSession(
   req: Request,
@@ -107,10 +112,9 @@ export async function resolveServiceSession(
   const match = /^Bearer (.+)$/i.exec(header);
   if (!match || !tokensMatch(match[1], expected)) return null;
 
-  const client = clientName(req, DEFAULT_SERVICE_CLIENT);
-  if (!client) return null;
+  if (clientName(req, DEFAULT_SERVICE_CLIENT) !== DEFAULT_SERVICE_CLIENT) return null;
 
-  return { ...(await resolveServiceOwner(traceId)), client };
+  return { ...(await resolveServiceOwner(traceId)), client: DEFAULT_SERVICE_CLIENT };
 }
 
 // ── Loopback secret for MCP write tools ─────────────────────────────────────

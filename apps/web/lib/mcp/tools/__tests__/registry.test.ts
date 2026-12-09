@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { pushTools, readTools, tools, writeTools } from "../index";
@@ -23,6 +25,12 @@ const EXPECTED = [
   "events_since",
   "search_job_outcomes",
   "draft_estimate",
+  "list_approval_requests",
+  "get_approval_status",
+  "list_commitments",
+  "list_invoices",
+  "list_expenses",
+  "get_expense",
 ];
 
 const EXPECTED_WRITE = [
@@ -33,12 +41,34 @@ const EXPECTED_WRITE = [
   "update_pricing_setting",
   "update_price_book_item",
   "add_note",
+  "approve_request",
+  "deny_request",
+  "create_commitment",
+  "create_invoice",
+  "create_deposit_invoice",
+  "create_progress_invoice",
+  "update_invoice",
+  "manage_invoice_lines",
+  "add_labor_from_time",
+  "add_materials_from_expenses",
+  "link_expenses_to_invoice",
+  "set_invoice_labor_rate",
+  "change_invoice_status",
+  "create_square_payment_link",
+  "record_payment",
+  "send_invoice",
+  "delete_invoice",
+  "delete_payment",
+  "create_expense",
+  "update_expense",
+  "set_expense_lines",
+  "delete_expense",
 ];
 
 const EXPECTED_PUSH = ["notify_owner"];
 
 describe("tool registry", () => {
-  it("exposes exactly the nineteen read tools, seven write tools and notify_owner", () => {
+  it("exposes exactly the twenty-five read tools, twenty-nine write tools and notify_owner", () => {
     expect(readTools.map((t) => t.name).sort()).toEqual([...EXPECTED].sort());
     expect(writeTools.map((t) => t.name).sort()).toEqual([...EXPECTED_WRITE].sort());
     expect(pushTools.map((t) => t.name)).toEqual(EXPECTED_PUSH);
@@ -53,20 +83,40 @@ describe("tool registry", () => {
     }
   });
 
-  it("notify_owner is neither destructive nor idempotent and is limited to the dovetails-os client", () => {
+  it("notify_owner is neither destructive nor idempotent and is limited to the dovetails-os and claude clients", () => {
     expect(pushTools[0].annotations).toEqual({ destructiveHint: false, idempotentHint: false });
-    expect(pushTools[0].clients).toEqual(["dovetails-os"]);
+    expect(pushTools[0].clients).toEqual(["dovetails-os", "claude"]);
   });
 
-  it("no write tool targets a route that sends to a customer", () => {
+  it("only an approval-gated customer_send tool targets a route that sends to a customer", () => {
     for (const t of writeTools) {
       expect(t.routes.length).toBeGreaterThan(0);
       for (const route of t.routes) {
-        expect(route).toMatch(/^(GET|POST|PATCH) \/api\/v1\//);
-        expect(route, `${t.name} -> ${route}`).not.toMatch(/send|sms|email|portal|outbox/);
+        expect(route).toMatch(/^(GET|POST|PUT|PATCH|DELETE) \/api\/v1\//);
+        if (t.risk !== "customer_send") {
+          expect(route, `${t.name} -> ${route}`).not.toMatch(/send|sms|email|portal|outbox/);
+        }
       }
     }
+    expect(writeTools.filter((t) => t.risk === "customer_send").map((t) => t.name)).toEqual(["send_invoice"]);
     expect(CUSTOMER_SEND_PATH.test("/api/v1/estimates/x/send")).toBe(true);
+    for (const t of readTools) {
+      for (const route of t.routes ?? []) expect(route).toMatch(/^GET \/api\/v1\//);
+    }
+  });
+
+  it("every tool's routes exist under app/api/v1 and export that method", () => {
+    const appDir = join(__dirname, "../../../../app");
+    for (const t of [...readTools, ...writeTools]) {
+      for (const route of t.routes ?? []) {
+        const [method, path] = route.split(" ");
+        const file = join(appDir, path.replace(/:([A-Za-z]+)/g, "[$1]"), "route.ts");
+        expect(existsSync(file), `${t.name}: ${route} -> ${file}`).toBe(true);
+        expect(readFileSync(file, "utf8"), `${t.name}: ${route}`).toMatch(
+          new RegExp(`export (const|async function) ${method}\\b`),
+        );
+      }
+    }
   });
 
   it("every tool has unique name, description, and a valid zod input shape", () => {

@@ -5,6 +5,7 @@ import { withInvoiceContext } from "@/lib/invoices/db";
 import { appendAuditLog } from "@/lib/db/audit";
 import { logger } from "@/lib/logger";
 import { getPathId } from "@/lib/route-utils";
+import { enforceRevision, expectedRevision, invoiceRevision, RevisionConflict, revisionConflictResponse } from "@/lib/approvals/revision";
 import { upsertMaterialHandlingFeeLine } from "@/lib/invoices/job-expenses";
 import { recalculateInvoiceTotals } from "@/lib/invoices/line-items";
 import {
@@ -295,9 +296,11 @@ export const PATCH = withRole(["owner", "admin"], async (request, session) => {
 
 export const DELETE = withRole(["owner"], async (request, session) => {
   const id = getPathId(request.nextUrl.pathname);
+  const expected = expectedRevision(request);
 
   try {
     await withInvoiceContext(session, async (client) => {
+      await enforceRevision(expected, () => invoiceRevision(client, session.accountId, id, "update"));
       const existing = await client.query<{
         id: string;
         status: string;
@@ -354,6 +357,7 @@ export const DELETE = withRole(["owner"], async (request, session) => {
 
     return NextResponse.json({ deleted: true });
   } catch (error) {
+    if (error instanceof RevisionConflict) return revisionConflictResponse(session.traceId);
     const err = error as Error & { code?: string };
     if (err.code === "NOT_FOUND") {
       return NextResponse.json(

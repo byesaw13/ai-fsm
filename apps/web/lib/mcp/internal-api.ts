@@ -1,5 +1,6 @@
 import { ToolUserError } from "./tools/types";
 import { INTERNAL_SECRET_HEADER, internalApiSecret, resolveServiceOwner } from "../auth/service-token";
+import { EXPECTED_REVISION_HEADER, encodeExpectedRevision } from "../approvals/revision";
 
 /**
  * Write tools call ai-fsm's own /api/v1 route handlers over loopback, so every
@@ -24,7 +25,7 @@ import { INTERNAL_SECRET_HEADER, internalApiSecret, resolveServiceOwner } from "
 /** Paths a write tool must never call: anything that reaches a customer. */
 export const CUSTOMER_SEND_PATH = /send|sms|email|portal|outbox/i;
 
-export type InternalMethod = "GET" | "POST" | "PATCH";
+export type InternalMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export function internalApiBase(): string {
   const configured = process.env.INTERNAL_API_BASE?.trim();
@@ -63,16 +64,21 @@ function describeDetails(details: unknown): string {
 /**
  * Call an /api/v1 route as the owner, attributed to `client`.
  * A 4xx becomes a ToolUserError with the route's message; a 5xx or a network
- * failure becomes a plain Error (the caller sees only a trace id).
+ * failure becomes a plain Error (the caller sees only a trace id). A 409 gets a
+ * re-read hint unless `plainConflict` (the approvals routes' 409s are final).
  */
 export async function callInternalApi(
   client: string,
   method: InternalMethod,
   path: string,
   body: unknown,
-  opts: { traceId: string; accountId: string },
+  opts: {
+    traceId: string; accountId: string; allowCustomerSend?: boolean; plainConflict?: boolean;
+    /** The approved revision the route must still see under its lock (lib/approvals/revision.ts). */
+    expectedRevision?: string | null;
+  },
 ): Promise<{ status: number; json: unknown }> {
-  if (!path.startsWith("/api/v1/") || path.includes("..") || CUSTOMER_SEND_PATH.test(path)) {
+  if (!path.startsWith("/api/v1/") || path.includes("..") || (CUSTOMER_SEND_PATH.test(path) && !opts.allowCustomerSend)) {
     throw new Error(`write tool path not allowed: ${path}`);
   }
   // The route will act as the service owner: refuse unless that owner is in
@@ -88,6 +94,9 @@ export async function callInternalApi(
     accept: "application/json",
   };
   headers["x-trace-id"] = opts.traceId;
+  if (opts.expectedRevision !== undefined) {
+    headers[EXPECTED_REVISION_HEADER] = encodeExpectedRevision(opts.expectedRevision);
+  }
   // A redirect would mean we are not talking to our own route handler.
   const init: RequestInit = { method, headers, cache: "no-store", redirect: "error" };
   if (method !== "GET") {
@@ -101,7 +110,7 @@ export async function callInternalApi(
     if (json === undefined || json === null) throw new Error(`${method} ${path} returned ${res.status} without JSON`);
     return { status: res.status, json };
   }
-  if (res.status === 409) {
+  if (res.status === 409 && !opts.plainConflict) {
     throw new ToolUserError(
       `${routeMessage(json, res.status)} (it changed since you read it: read it again, then retry with the new updated_at)`,
     );
