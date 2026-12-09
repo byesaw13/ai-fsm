@@ -274,9 +274,39 @@ DovetailsOS chat-invoice work is dropped.
    morning plan and report-in as scheduled tasks. DovetailsOS keeps running in
    parallel.
 3. **Customers, requests, estimates, jobs, work orders, change orders.**
-   Then `get_scoreboard`, the Friday grade and the CFO weekly run.
+   Then `get_scoreboard`, the Friday grade and the CFO weekly run. Added
+   2026-12-09 (owner):
+   - **Texting customers.** `send_billing_text` and `reply_to_customer`, risk
+     `customer_send`; the push shows the full message text; refused without
+     `sms_consent` (and after STOP).
+   - **Marketing consent.** A separate `marketing_consent` that starts off for
+     everyone and only the customer turns on (portal checkbox or a YES reply).
+     Marketing tools refuse without it; marketing email carries an unsubscribe.
+   - **Vault photos and documents.** `create_vault_item` (Claude reads a label
+     photo and fills brand, model, serial, install date) and
+     `get_vault_upload_link`: a one-time link of about 15 minutes to the existing
+     `/api/v1/vault-items/[itemId]/media` upload; also `attach_document` to a
+     client, job or property. Chat clients cannot hand an image to a tool, so
+     Nick taps the link to upload. Check ChatGPT tool file inputs before
+     relying on them.
+   - **Job and property cleanup.** `list_jobs(client_id)`, `update_job`
+     (status, title, property), `merge_jobs(keep, duplicates)` moving texts,
+     receipts, visits, expenses and invoices onto the kept job, `archive_job`,
+     `create_property`, `link_property_to_job`. `merge_jobs` and `archive_job`
+     are risk `delete`.
 4. **Field:** visits, time, sessions, vehicles, travel. Then the Chief of
-   Staff monthly run.
+   Staff monthly run. Added 2026-12-09 (owner):
+   - Vehicle stops become `on_site` time entries (arrival, departure) matched
+     to a property or job address; travel and material-run entries get the job
+     of the next stop.
+   - `get_job_time(job_id, date)`: on-site, travel and material-run minutes.
+   - `complete_job(job_id, date)` for "done at Kendall Pond": marks the job
+     completed, creates or updates the draft invoice (labor from on-site time,
+     materials from linked receipts, handling fee), returns the margin at the
+     labor cost rate against the margin floor, and lists likely duplicate jobs.
+     Sending stays behind approval.
+   - Owner decision needed before this phase: travel and material-run time
+     billed as labor, or counted only as cost.
 5. **Catalog, office, settings.** Retire DovetailsOS.
 
 After each connector deploy, Nick refreshes the connector in claude.ai and
@@ -324,6 +354,18 @@ client name appears (record it in the audit log).
 2. **Agreed:** which draft Notion brain rules count for v1 (e.g. callback 90%,
    workload 4–6 weeks) is confirmed with Nick when the `dovetails-brains`
    content is written in phase 2.
+
+3. **CEO brain v1 rules (2026-12-09).** Confirmed as written: (1) customers
+   first; (2) return calls within one business day, 90% target, listed but not
+   scored until the measure is defined; (3) every miss gets a reason and a fix,
+   including Nick's, coached directly without insults or busywork; (4) one plan
+   and one close a day; (5) no empty days; (6) escalate by risk, critical issues
+   push at once; (7) brains never decide pricing, discounts or below-minimum
+   work. Left out of v1: weekly score and weights (proposed only), workload
+   weeks (Phase 3 with `get_scoreboard`), mid-day checkpoints, Curri, other
+   brains.
+4. **Duplicate jobs from texts (2026-12-09).** Fixed at the source in TASK-268
+   before Phase 2, so the morning plan reads clean jobs.
 
 ## Risks
 
