@@ -4,7 +4,6 @@ const { callRoute } = vi.hoisted(() => ({ callRoute: vi.fn() }));
 vi.mock("../write/call-route", () => ({ callRoute }));
 
 import updateClient from "../write/update-client";
-import { ToolUserError } from "../types";
 
 const ctx = { userId: "u", accountId: "a", role: "owner", traceId: "t", client: "claude" } as const;
 const ID = "11111111-1111-4111-8111-111111111111";
@@ -31,7 +30,7 @@ describe("update_client", () => {
     expect(callRoute.mock.calls[1].slice(1)).toEqual([
       "PATCH",
       `/api/v1/clients/${ID}`,
-      { email: "karen@example.test", company_name: "The Modern Group, eXp Realty", notes: "Prefers texts\nNH license 079469" },
+      { email: "karen@example.test", company_name: "The Modern Group, eXp Realty", append_notes: "NH license 079469" },
     ]);
     expect(out.changed).toEqual([
       { field: "company_name", from: "eXp Realty", to: "The Modern Group, eXp Realty" },
@@ -56,10 +55,12 @@ describe("update_client", () => {
     expect(callRoute).toHaveBeenCalledTimes(1);
   });
 
-  it("refuses blanking a field and notes past 5000 characters", async () => {
+  it("refuses blanking a field; a route refusal (notes too long) comes back as an error", async () => {
     await expect(updateClient.run(ctx as any, { client_id: ID, email: "" })).rejects.toThrow();
-    callRoute.mockResolvedValueOnce({ json: { data: { ...KAREN, notes: "x".repeat(4990) } } });
-    await expect(updateClient.run(ctx as any, { client_id: ID, add_to_notes: "a long enough line" })).rejects.toThrow(ToolUserError);
+    callRoute
+      .mockResolvedValueOnce({ json: { data: KAREN } })
+      .mockRejectedValueOnce(new Error("Notes would pass 5000 characters"));
+    await expect(updateClient.run(ctx as any, { client_id: ID, add_to_notes: "more" })).rejects.toThrow(/5000/);
   });
 
   it("has no travel or pricing inputs", () => {

@@ -1,6 +1,5 @@
 import { z } from "zod";
 import type { Session, WriteToolModule } from "../types";
-import { ToolUserError } from "../types";
 import { DESTRUCTIVE } from "../shared";
 import { callRoute } from "./call-route";
 
@@ -38,12 +37,8 @@ export async function run(ctx: Session, input: unknown): Promise<unknown> {
     const type = args.client_type === "realtor" ? "realtor" : "standard";
     if (type !== before.relationship_type) patch.relationship_type = type;
   }
-  if (args.add_to_notes) {
-    const old = typeof before.notes === "string" ? before.notes.trim() : "";
-    const notes = old ? `${old}\n${args.add_to_notes}` : args.add_to_notes;
-    if (notes.length > 5000) throw new ToolUserError("The customer's notes would pass 5000 characters; shorten the text to add");
-    patch.notes = notes;
-  }
+  // The route appends inside its UPDATE, so a concurrent edit or append is not lost.
+  if (args.add_to_notes) patch.append_notes = args.add_to_notes;
   if (Object.keys(patch).length === 0) {
     return { client_id: args.client_id, changed: [], note: "Nothing to change; the customer already has these values." };
   }
@@ -56,8 +51,8 @@ export async function run(ctx: Session, input: unknown): Promise<unknown> {
     client_id: args.client_id,
     name: after.name,
     changed: Object.keys(patch).map((k) => ({
-      field: k === "relationship_type" ? "client_type" : k,
-      ...(k === "notes" ? { added: args.add_to_notes } : { from: show(k, before), to: show(k, after) }),
+      field: k === "relationship_type" ? "client_type" : k === "append_notes" ? "notes" : k,
+      ...(k === "append_notes" ? { added: args.add_to_notes } : { from: show(k, before), to: show(k, after) }),
     })),
   };
 }

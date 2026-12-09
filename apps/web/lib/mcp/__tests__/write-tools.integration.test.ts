@@ -1019,6 +1019,24 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     expect(same.body.changed).toEqual([]);
   });
 
+  it("update_client: two note additions at once both land, and notes stop at 5000 characters", async () => {
+    const made = await call("create_client", { name: "Nina Notes", notes: "Start" });
+    const id = made.body.client_id;
+    const [a, b] = await Promise.all([
+      call("update_client", { client_id: id, add_to_notes: "Line A" }),
+      call("update_client", { client_id: id, add_to_notes: "Line B" }),
+    ]);
+    expect(a.isError || b.isError).toBe(false);
+    const { rows } = await admin.query("SELECT notes FROM clients WHERE id = $1", [id]);
+    expect(rows[0].notes.split("\n").sort()).toEqual(["Line A", "Line B", "Start"]);
+
+    await admin.query("UPDATE clients SET notes = $2 WHERE id = $1", [id, "x".repeat(4995)]);
+    const tooLong = await call("update_client", { client_id: id, add_to_notes: "one more line" });
+    expect(tooLong.isError).toBe(true);
+    const { rows: after } = await admin.query("SELECT length(notes) AS n FROM clients WHERE id = $1", [id]);
+    expect(after[0].n).toBe(4995);
+  });
+
   it("create_property adds a realtor's listing with the seller as owner, once per address; the invoice can then be sponsored", async () => {
     const realtor = await call("create_client", { name: "Kara Listing", client_type: "realtor", email: `kara-${randomUUID()}@example.test` });
     const rid = realtor.body.client_id;

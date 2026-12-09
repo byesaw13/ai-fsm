@@ -42,8 +42,13 @@ const patchClientBody = z
     custom_travel_time_rate_cents: z.number().int().min(0).nullable().optional(),
     minimum_project_value_exempt: z.boolean().optional(),
     primary_property_id: z.string().uuid().nullable().optional(),
+    /** Added on a new line at the end of the notes inside the UPDATE, so concurrent appends and edits are not lost. */
+    append_notes: z.string().trim().min(1).max(2000).optional(),
   })
-  .refine((v) => Object.keys(v).length > 0, { message: "At least one field is required" });
+  .refine((v) => Object.keys(v).length > 0, { message: "At least one field is required" })
+  .refine((v) => !(v.notes !== undefined && v.append_notes !== undefined), {
+    message: "Send notes or append_notes, not both",
+  });
 
 export const GET = withRole(["owner", "admin"], async (_request: NextRequest, session: AuthSession) => {
   const id = getPathId(_request.nextUrl.pathname);
@@ -143,6 +148,13 @@ export const PATCH = withRole(["owner", "admin"], async (request: NextRequest, s
       setClauses.push(`notes = $${idx++}`);
       params.push(patch.notes || null);
     }
+    if (patch.append_notes !== undefined) {
+      setClauses.push(
+        `notes = CASE WHEN NULLIF(btrim(notes), '') IS NULL THEN $${idx} ELSE btrim(notes) || chr(10) || $${idx} END`,
+      );
+      idx++;
+      params.push(patch.append_notes);
+    }
     if (patch.company_name !== undefined) {
       setClauses.push(`company_name = $${idx++}`);
       params.push(patch.company_name || null);
@@ -200,6 +212,13 @@ export const PATCH = withRole(["owner", "admin"], async (request: NextRequest, s
       params
     );
     const updated = result.rows[0];
+    if (typeof updated?.notes === "string" && updated.notes.length > 5000) {
+      await client.query("ROLLBACK");
+      return NextResponse.json(
+        { error: { code: "VALIDATION_ERROR", message: "Notes would pass 5000 characters", traceId: session.traceId } },
+        { status: 422 },
+      );
+    }
 
     await appendAuditLog(client, {
       account_id: session.accountId,
