@@ -182,6 +182,27 @@ done
 docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" build web worker
 docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" up -d web worker
 
+# Compose (v5.8) sometimes keeps a running container on the old image after a
+# rebuild (seen on every worker deploy since 2026-12-05). Recreate any service
+# whose container is not on the image just built, then fail if one still isn't.
+APP_IMAGE_TAG="${APP_TAG:-latest}"
+for svc in web worker; do
+  built="$(docker image inspect --format '{{.Id}}' "ai-fsm-${svc}:${APP_IMAGE_TAG}")"
+  cid="$(docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" ps -q "${svc}")"
+  running="$([[ -n "${cid}" ]] && docker inspect --format '{{.Image}}' "${cid}" || true)"
+  if [[ "${running}" != "${built}" ]]; then
+    echo "${svc} is not on the new image; recreating"
+    docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" up -d --force-recreate --no-deps "${svc}"
+    cid="$(docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" ps -q "${svc}")"
+    running="$(docker inspect --format '{{.Image}}' "${cid}")"
+    if [[ "${running}" != "${built}" ]]; then
+      echo "${svc} still runs ${running}, not the new image ${built}"
+      exit 1
+    fi
+  fi
+  echo "${svc} runs the new image ${built:7:12}"
+done
+
 WEB_CONTAINER_ID="$(docker compose --env-file "${ENV_FILE}" -f "${COMPOSE_FILE}" ps -q web)"
 if [[ -z "${WEB_CONTAINER_ID}" ]]; then
   echo "web container ID not found after deploy"
