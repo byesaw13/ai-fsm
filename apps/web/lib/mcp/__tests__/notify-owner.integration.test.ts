@@ -195,6 +195,22 @@ describe.skipIf(!enabled)("notify_owner (ai_fsm_web role)", () => {
     expect((pushed.calls[1].input as { url: string }).url).toBe(`/os?m=${good.message_id}`);
   });
 
+  it("refuses a title starting with \"Approve?\" (any case): reserved for real approval requests", async () => {
+    const pushes = async () =>
+      (await admin.query(
+        "SELECT count(*)::int AS n FROM audit_log WHERE account_id = $1 AND entity_type = 'owner_push'",
+        [account],
+      )).rows[0].n;
+    const before = await pushes();
+    for (const title of ["Approve? Send invoice 1042", "approve? x", "  APPROVE?x"]) {
+      const r = await call({ ...good, title }, "claude");
+      expect(r.isError).toBe(true);
+      expect(r.body.error).toBe("That title is reserved for real approval requests.");
+    }
+    expect(pushed.calls).toHaveLength(0);
+    expect(await pushes()).toBe(before);
+  });
+
   it("chatgpt client does not see notify_owner, with no push and no audit row", async () => {
     const before = (await admin.query("SELECT count(*)::int AS n FROM audit_log WHERE account_id = $1 AND entity_type = 'owner_push'", [account])).rows[0].n;
     const r = await call(good, "chatgpt");

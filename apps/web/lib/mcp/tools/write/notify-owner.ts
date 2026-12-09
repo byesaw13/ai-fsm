@@ -29,6 +29,10 @@ export async function run(ctx: Session, input: unknown): Promise<{ sent: number 
     throw new ToolUserError("notify_owner is only available to DovetailsOS and Claude");
   }
   const args = schema.parse(input);
+  // "Approve? …" pushes carry real approval codes; a nudge must not look like one.
+  if (/^approve\?/i.test(args.title)) {
+    throw new ToolUserError("That title is reserved for real approval requests.");
+  }
 
   // Backstop against a loop bug or a leaked token: per-account caps.
   // Owner role only (sendPushToOwners would include admins). Same transaction
@@ -71,7 +75,7 @@ const tool: PushToolModule = {
   name: "notify_owner",
   title: "Notify the owner",
   description:
-    "Send a short push notification to the account's owner users only (never a customer, never admins or techs). Title up to 60 characters, body up to 180. Callable by DovetailsOS and Claude. Optional message_id (a DovetailsOS message; a tap opens it) and optional url (an app path starting with /, for example /jobs; a tap opens it). If both are given, message_id wins; with neither, a tap opens the home page. At most 3 per 10 minutes and 24 per day per account, shared across callers. Returns how many devices received it.",
+    "Send a short push notification to the account's owner users only (never a customer, never admins or techs). Title up to 60 characters (not starting with 'Approve?', which is kept for real approval requests), body up to 180. Callable by DovetailsOS and Claude. Optional message_id (a DovetailsOS message; a tap opens it) and optional url (an app path starting with /, for example /jobs; a tap opens it). If both are given, message_id wins; with neither, a tap opens the home page. At most 3 per 10 minutes and 24 per day per account, shared across callers. Returns how many devices received it.",
   inputShape,
   annotations: { destructiveHint: false, idempotentHint: false },
   run,

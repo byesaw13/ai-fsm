@@ -13,12 +13,13 @@ import { callRoute } from "../tools/write/call-route";
 const base = { userId: "u", accountId: "a", role: "owner" as const, traceId: "t", client: "claude" };
 
 describe("callRoute allowCustomerSend", () => {
-  it("is off for an ordinary session and on only when the session or opts set it", async () => {
+  it("comes only from the session (set by the approval executor), never from call options", async () => {
     calls.length = 0;
     await callRoute(base, "POST", "/api/v1/x");
     await callRoute({ ...base, allowCustomerSend: true }, "POST", "/api/v1/x");
-    await callRoute(base, "POST", "/api/v1/x", undefined, { allowCustomerSend: true });
-    await callRoute({ ...base, allowCustomerSend: true }, "POST", "/api/v1/x", undefined, { allowCustomerSend: false });
-    expect(calls.map((c) => c.opts.allowCustomerSend)).toEqual([undefined, true, true, false]);
+    // Not part of the options type; a cast caller still cannot turn it on or off.
+    await callRoute(base, "POST", "/api/v1/x", undefined, { allowCustomerSend: true } as never);
+    await callRoute({ ...base, allowCustomerSend: true }, "POST", "/api/v1/x", undefined, { allowCustomerSend: false } as never);
+    expect(calls.map((c) => c.opts.allowCustomerSend)).toEqual([undefined, true, undefined, true]);
   });
 });

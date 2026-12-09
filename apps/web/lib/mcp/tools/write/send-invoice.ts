@@ -126,11 +126,17 @@ export async function run(ctx: Session, input: unknown): Promise<unknown> {
   const { invoice_id } = schema.parse(input);
   const { json } = await callRoute(ctx, "POST", `/api/v1/invoices/${invoice_id}/send`);
   const r = json as { sentTo?: string | null; isPaid?: boolean };
-  const invoice = await readInvoice(ctx, invoice_id);
+  const sent = { sent: true, sent_to: r.sentTo ?? null, paid_receipt: r.isPaid ?? false };
+  // The send happened; the re-read is best-effort, so its failure never turns
+  // a delivered invoice into a failed request.
+  let invoice: Awaited<ReturnType<typeof readInvoice>>;
+  try {
+    invoice = await readInvoice(ctx, invoice_id);
+  } catch {
+    return { ...sent, invoice: { id: invoice_id } };
+  }
   return {
-    sent: true,
-    sent_to: r.sentTo ?? null,
-    paid_receipt: r.isPaid ?? false,
+    ...sent,
     invoice: { id: invoice.id, invoice_number: invoice.invoice_number, status: invoice.status, total: invoice.total, sent_at: invoice.sent_at, updated_at: invoice.updated_at },
   };
 }
