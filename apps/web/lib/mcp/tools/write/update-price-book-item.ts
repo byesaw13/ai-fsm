@@ -4,6 +4,7 @@ import { DESTRUCTIVE, money, NEEDS_APPROVAL } from "../shared";
 import { callRoute } from "./call-route";
 import { withReadOnlySession } from "../../read-session";
 import { priceBookPatchError } from "../../../pricing/price-book-patch";
+import { priceBookRevision } from "../../../approvals/revision";
 
 const inputShape = {
   id: z.string().uuid().describe("Price-book service UUID (from search_price_book)"),
@@ -25,11 +26,11 @@ const inputShape = {
 const schema = z.object(inputShape);
 const NOT_FOUND = "Price-book item not found";
 
-/** The service row (plus updated_at as ISO), or a not-found ToolUserError. price_book is global: no account filter. */
+/** The service row, or a not-found ToolUserError. price_book is global: no account filter. */
 async function current(ctx: Session, id: string): Promise<Record<string, unknown>> {
   const row = await withReadOnlySession(ctx, async (exec) => {
     const { rows } = await exec.query<Record<string, unknown>>(
-      `SELECT *, to_json(updated_at) #>> '{}' AS updated_at_iso FROM price_book WHERE id = $1`,
+      `SELECT * FROM price_book WHERE id = $1`,
       [id],
     );
     return rows[0];
@@ -72,12 +73,14 @@ export async function summarize(ctx: Session, input: unknown): Promise<ApprovalS
 
 export async function readRevision(ctx: Session, input: unknown): Promise<string | null> {
   const { id } = schema.parse(input);
-  return ((await current(ctx, id)).updated_at_iso as string | null) ?? null;
+  const revision = await withReadOnlySession(ctx, (exec) => priceBookRevision(exec, id));
+  if (revision === undefined) throw new ToolUserError(NOT_FOUND);
+  return revision;
 }
 
 export async function run(ctx: Session, input: unknown): Promise<unknown> {
   const { id, ...body } = schema.parse(input);
-  const { json } = await callRoute(ctx, "PATCH", `/api/v1/price-book/${id}`, body);
+  const { json } = await callRoute(ctx, "PATCH", `/api/v1/price-book/${id}`, body, { expectedRevision: ctx.approvedRevision });
   return { item: (json as { data: unknown }).data };
 }
 

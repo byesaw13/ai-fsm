@@ -190,6 +190,13 @@ const internalCalls: Array<{ method: string; path: string; client: string | null
 /** When set, the next loopback call answers this 5xx instead of running the route. */
 const loopbackFault = { status: 0 };
 
+/**
+ * When set, runs once just before the first loopback call whose path matches,
+ * i.e. after the approval executor's own revision check passed: an edit
+ * landing between that check and the mutation route's transaction.
+ */
+const beforeRoute = { path: null as RegExp | null, fn: null as null | (() => Promise<void>) };
+
 /** callInternalApi's loopback fetch, dispatched to the real route handlers. */
 async function loopbackFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const raw = input instanceof Request ? input : new Request(input, init);
@@ -200,6 +207,11 @@ async function loopbackFetch(input: string | URL | Request, init?: RequestInit):
     return Response.json({ error: { message: "database is down" } }, { status });
   }
   const req = new NextRequest(raw);
+  if (beforeRoute.fn && beforeRoute.path?.test(req.nextUrl.pathname)) {
+    const fn = beforeRoute.fn;
+    Object.assign(beforeRoute, { path: null, fn: null });
+    await fn();
+  }
   internalCalls.push({ method: req.method, path: req.nextUrl.pathname, client: req.headers.get("x-mcp-client") });
   const route = ROUTES.find(([m, re]) => m === req.method && re.test(req.nextUrl.pathname));
   if (!route) return Response.json({ error: { message: "no such route in test" } }, { status: 404 });
@@ -1279,6 +1291,61 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       await sendRefused(r.body.approval_id, id);
     });
 
+    it("a recipient edit landing after the approval check is refused by the /send route under its lock: nothing sent", async () => {
+      const rae = await one(
+        "INSERT INTO clients (account_id, name, email) VALUES ($1, 'Rae Race', 'rae@a.example.test') RETURNING id",
+        [accountA],
+      );
+      const created = await call("create_invoice", { client_id: rae, line_items: [line("Cabinet doors", 60000)] });
+      const id = created.body.invoice.id;
+      inv.raced = id;
+      const r = await call("send_invoice", { invoice_id: id });
+      expect(r.isError).toBe(false);
+      const emailsBefore = delivery.emails.length;
+      let edited = false;
+      Object.assign(beforeRoute, {
+        path: new RegExp(`^/api/v1/invoices/${id}/send$`),
+        fn: async () => {
+          await admin.query("UPDATE clients SET email = 'rae@b.example.test' WHERE id = $1", [rae]);
+          edited = true;
+        },
+      });
+
+      const out = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+      expect(edited).toBe(true);
+      expect(out.isError).toBe(false);
+      expect(out.body.approval).toMatchObject({ status: "failed", error: "It changed since the request; ask again" });
+      const row = (await admin.query("SELECT status, error FROM approval_requests WHERE id = $1", [r.body.approval_id])).rows[0];
+      expect(row).toEqual({ status: "failed", error: "It changed since the request; ask again" });
+      expect(delivery.emails.length).toBe(emailsBefore);
+      expect(delivery.emails.map((e) => e.to)).not.toContain("rae@b.example.test");
+      expect((await invoiceRow(id)).status).toBe("draft");
+      expect(internalCalls.filter((c) => c.path === `/api/v1/invoices/${id}/send`)).toHaveLength(1);
+    });
+
+    it("the /send route refuses a stale expected revision with 409 and contacts no one; no header sends as before", async () => {
+      const created = await call("create_invoice", { client_id: fx.sarah, line_items: [line("Gutter", 30000)] });
+      const id = created.body.invoice.id;
+      const emailsBefore = delivery.emails.length;
+      cookieSession.token = await createSession({ userId: ownerA, accountId: accountA, role: "owner" });
+      try {
+        const stale = await SEND_POST(new NextRequest(`http://localhost/api/v1/invoices/${id}/send`, {
+          method: "POST", headers: { "x-expected-revision": encodeURIComponent(JSON.stringify("stale")) },
+        }));
+        expect(stale.status).toBe(409);
+        expect((await stale.json()).error.message).toBe("It changed since the request; ask again");
+        expect(delivery.emails.length).toBe(emailsBefore);
+        expect((await invoiceRow(id)).status).toBe("draft");
+
+        const plain = await SEND_POST(new NextRequest(`http://localhost/api/v1/invoices/${id}/send`, { method: "POST" }));
+        expect(plain.status).toBe(200);
+        expect(delivery.emails.length).toBe(emailsBefore + 1);
+        expect((await invoiceRow(id)).status).toBe("sent");
+      } finally {
+        cookieSession.token = undefined;
+      }
+    });
+
     it("send_invoice shows the service-minimum total the send will bill", async () => {
       const { rows } = await admin.query(
         "SELECT minimum_service_fee_cents FROM business_pricing_settings WHERE account_id = $1",
@@ -1381,6 +1448,24 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       expect((await admin.query("SELECT 1 FROM expenses WHERE id = $1", [ex.main])).rowCount).toBe(0);
     });
 
+    it("an expense edit landing after the approval check is refused by the DELETE route under its lock: nothing deleted", async () => {
+      const created = await call("create_expense", {
+        vendor_name: "Lowes", category: "materials", amount_cents: 1999, expense_date: "2026-12-04",
+      });
+      const id = created.body.expense.id;
+      const r = await call("delete_expense", { expense_id: id });
+      expect(r.isError).toBe(false);
+      Object.assign(beforeRoute, {
+        path: new RegExp(`^/api/v1/expenses/${id}$`),
+        fn: () => admin.query("UPDATE expenses SET amount_cents = 2999, updated_at = now() + interval '1 second' WHERE id = $1", [id]),
+      });
+      const out = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+      expect(out.isError).toBe(false);
+      expect(out.body.approval).toMatchObject({ status: "failed", error: "It changed since the request; ask again" });
+      expect(internalCalls.filter((c) => c.method === "DELETE" && c.path === `/api/v1/expenses/${id}`)).toHaveLength(1);
+      expect((await admin.query("SELECT amount_cents FROM expenses WHERE id = $1", [id])).rows).toEqual([{ amount_cents: 2999 }]);
+    });
+
     it("delete_expense for a missing expense is refused and files nothing", async () => {
       const n = Number((await admin.query("SELECT count(*) FROM approval_requests WHERE account_id = $1", [accountA])).rows[0].count);
       const r = await call("delete_expense", { expense_id: randomUUID() });
@@ -1397,10 +1482,11 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     });
   });
 
-  it("every loopback call carried the caller's client name; the only send was the approved invoice", () => {
+  it("every loopback call carried the caller's client name; the only sends were approved invoices", () => {
     expect(internalCalls.length).toBeGreaterThan(8);
     const sends = internalCalls.filter((c) => /send|sms|email|portal|outbox/.test(c.path));
-    expect(sends.map((c) => c.path)).toEqual([`/api/v1/invoices/${inv.sent}/send`]);
+    // inv.raced reached the route after approval and was refused there (409, nothing sent).
+    expect(sends.map((c) => c.path)).toEqual([`/api/v1/invoices/${inv.sent}/send`, `/api/v1/invoices/${inv.raced}/send`]);
     for (const c of internalCalls) {
       expect(c.client).toBe(CLIENT);
       expect(c.path).toMatch(/^\/api\/v1\//);

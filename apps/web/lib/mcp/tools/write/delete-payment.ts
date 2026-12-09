@@ -4,6 +4,7 @@ import { ToolUserError, type ApprovalSummary, type Session, type WriteToolModule
 import { DESTRUCTIVE, money, NEEDS_APPROVAL } from "../shared";
 import { callRoute } from "./call-route";
 import { withReadOnlySession } from "../../read-session";
+import { paymentRevision } from "../../../approvals/revision";
 
 const inputShape = { payment_id: z.string().uuid().describe("Payment UUID (from get_invoice_status or get_recent_payments)") };
 const schema = z.object(inputShape);
@@ -13,19 +14,17 @@ type Row = {
   method: string;
   status: string;
   day: string;
-  revision: string;
   invoice_number: string;
   invoice_status: string;
   client_name: string;
 };
 
-/** The payment, its invoice and customer; payments have no updated_at, so the revision also covers status and amount. */
+/** The payment, its invoice and customer. */
 async function current(ctx: Session, id: string): Promise<Row> {
   const row = await withReadOnlySession(ctx, async (exec) => {
     const { rows } = await exec.query<Row>(
       `SELECT p.amount_cents, p.method, p.status,
               to_char(COALESCE(p.received_at, p.created_at) AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') AS day,
-              concat_ws('|', to_json(p.created_at) #>> '{}', p.status, p.amount_cents) AS revision,
               i.invoice_number, i.status AS invoice_status, c.name AS client_name
          FROM payments p
          JOIN invoices i ON i.id = p.invoice_id
@@ -57,12 +56,14 @@ export async function summarize(ctx: Session, input: unknown): Promise<ApprovalS
 
 export async function readRevision(ctx: Session, input: unknown): Promise<string | null> {
   const { payment_id } = schema.parse(input);
-  return (await current(ctx, payment_id)).revision;
+  const revision = await withReadOnlySession(ctx, (exec) => paymentRevision(exec, ctx.accountId, payment_id));
+  if (revision === undefined) throw new ToolUserError("Payment not found");
+  return revision;
 }
 
 export async function run(ctx: Session, input: unknown): Promise<unknown> {
   const { payment_id } = schema.parse(input);
-  await callRoute(ctx, "DELETE", `/api/v1/payments/${payment_id}`);
+  await callRoute(ctx, "DELETE", `/api/v1/payments/${payment_id}`, undefined, { expectedRevision: ctx.approvedRevision });
   return { payment_id, deleted: true };
 }
 

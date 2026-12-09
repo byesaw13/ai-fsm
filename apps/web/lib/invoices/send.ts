@@ -14,6 +14,9 @@ import { snapshotInvoiceFeePolicy } from "@/lib/invoices/job-expenses";
 import { amountDueCents } from "@/lib/invoices/payments";
 import { writeWorkflowEvent } from "@/lib/workflow-events";
 import { dueDateUponCompletion, invoiceDueOnCompletion } from "@ai-fsm/domain";
+import { ToolUserError } from "@/lib/mcp/tools/types";
+import { CHANGED } from "@/lib/approvals/revision";
+import { loadSendPlan, sendRevision } from "@/lib/invoices/send-revision";
 
 /** 200 = delivered (sentTo/isPaid set); anything else = the client was not contacted. */
 export interface SendInvoiceResult {
@@ -29,9 +32,40 @@ export interface SendInvoiceResult {
  * the automatic deposit request on estimate approval (TASK-182). Delivery
  * happens before the status update inside one transaction; a non-200 result
  * means the client was not contacted.
+ *
+ * `expectedRevision` (set only for an owner-approved MCP send, see
+ * lib/approvals/revision.ts): lock the invoice and client rows first, and
+ * send only if the send is still the one approved (same revision, from
+ * lib/invoices/send-revision.ts); otherwise 409 and nobody is contacted. The
+ * rows read below are then the locked ones, so the recipient is the approved one.
  */
-export async function sendInvoice(session: AuthSession, id: string): Promise<SendInvoiceResult> {
+export async function sendInvoice(
+  session: AuthSession,
+  id: string,
+  opts?: { expectedRevision?: { value?: string | null } },
+): Promise<SendInvoiceResult> {
   return withInvoiceContext(session, async (client) => {
+    if (opts?.expectedRevision) {
+      const locked = await client.query(
+        `SELECT 1 FROM invoices i JOIN clients c ON c.id = i.client_id
+          WHERE i.id = $1 AND i.account_id = $2
+          FOR UPDATE OF i, c`,
+        [id, session.accountId]
+      );
+      if (!locked.rowCount) return { status: 404 };
+      let current: string | null = null;
+      try {
+        current = sendRevision(await loadSendPlan(client, session.accountId, id));
+      } catch (err) {
+        // The approved send planned fine; one that no longer does has changed.
+        if (!(err instanceof ToolUserError)) throw err;
+      }
+      const expected = opts.expectedRevision.value;
+      if (current === null || expected === undefined || expected !== current) {
+        return { status: 409, message: CHANGED };
+      }
+    }
+
     const { rows, rowCount } = await client.query(
       `SELECT i.id, i.status, i.invoice_number, i.total_cents, i.balance_cents,
               i.paid_cents, i.deposit_cents, i.due_date, i.notes, i.sent_at, i.paid_at, i.share_token,

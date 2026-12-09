@@ -4,17 +4,18 @@ import { DESTRUCTIVE, money, NEEDS_APPROVAL } from "../shared";
 import { callRoute } from "./call-route";
 import { expenseId } from "./expense-common";
 import { withReadOnlySession } from "../../read-session";
+import { expenseRevision } from "../../../approvals/revision";
 
 const inputShape = { expense_id: expenseId };
 const schema = z.object(inputShape);
 
-type Row = { vendor_name: string; amount_cents: number; day: string; job_title: string | null; revision: string };
+type Row = { vendor_name: string; amount_cents: number; day: string; job_title: string | null };
 
 async function current(ctx: Session, id: string): Promise<Row> {
   const row = await withReadOnlySession(ctx, async (exec) => {
     const { rows } = await exec.query<Row>(
       `SELECT e.vendor_name, e.amount_cents, to_char(e.expense_date, 'YYYY-MM-DD') AS day,
-              j.title AS job_title, to_json(e.updated_at) #>> '{}' AS revision
+              j.title AS job_title
          FROM expenses e
          LEFT JOIN jobs j ON j.id = e.job_id
         WHERE e.id = $1 AND e.account_id = $2`,
@@ -39,12 +40,14 @@ export async function summarize(ctx: Session, input: unknown): Promise<ApprovalS
 
 export async function readRevision(ctx: Session, input: unknown): Promise<string | null> {
   const { expense_id } = schema.parse(input);
-  return (await current(ctx, expense_id)).revision;
+  const revision = await withReadOnlySession(ctx, (exec) => expenseRevision(exec, ctx.accountId, expense_id));
+  if (revision === undefined) throw new ToolUserError("Expense not found");
+  return revision;
 }
 
 export async function run(ctx: Session, input: unknown): Promise<unknown> {
   const { expense_id } = schema.parse(input);
-  await callRoute(ctx, "DELETE", `/api/v1/expenses/${expense_id}`);
+  await callRoute(ctx, "DELETE", `/api/v1/expenses/${expense_id}`, undefined, { expectedRevision: ctx.approvedRevision });
   return { expense_id, deleted: true };
 }
 

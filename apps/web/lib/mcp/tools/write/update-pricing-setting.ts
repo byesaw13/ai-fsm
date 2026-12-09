@@ -4,6 +4,7 @@ import { DESTRUCTIVE, money, NEEDS_APPROVAL, pct } from "../shared";
 import { callRoute } from "./call-route";
 import { withReadOnlySession } from "../../read-session";
 import { rowToPricingSettings, type BusinessPricingSettings } from "../../../pricing/settings";
+import { pricingSettingsRevision } from "../../../approvals/revision";
 
 // Bounds match PATCH /api/v1/pricing/settings, so bad input is refused before a request is filed.
 const inputShape = {
@@ -37,14 +38,14 @@ const FIELDS: Array<[Field, string, (v: number) => string]> = [
   ["baseline_warning_pct", "baseline warning", pct],
 ];
 
-/** The current settings (defaults if the account has no row yet) and the row's updated_at. */
-async function current(ctx: Session): Promise<{ settings: BusinessPricingSettings; updatedAt: string | null }> {
+/** The current settings (defaults if the account has no row yet). */
+async function current(ctx: Session): Promise<{ settings: BusinessPricingSettings }> {
   return withReadOnlySession(ctx, async (exec) => {
     const { rows } = await exec.query<Record<string, unknown>>(
-      `SELECT *, to_json(updated_at) #>> '{}' AS updated_at_iso FROM business_pricing_settings WHERE account_id = $1`,
+      `SELECT * FROM business_pricing_settings WHERE account_id = $1`,
       [ctx.accountId],
     );
-    return { settings: rowToPricingSettings(rows[0]), updatedAt: (rows[0]?.updated_at_iso as string | undefined) ?? null };
+    return { settings: rowToPricingSettings(rows[0]) };
   });
 }
 
@@ -68,12 +69,12 @@ export async function summarize(ctx: Session, input: unknown): Promise<ApprovalS
 }
 
 export async function readRevision(ctx: Session): Promise<string | null> {
-  return (await current(ctx)).updatedAt;
+  return withReadOnlySession(ctx, (exec) => pricingSettingsRevision(exec, ctx.accountId));
 }
 
 export async function run(ctx: Session, input: unknown): Promise<unknown> {
   const body = schema.parse(input);
-  const { json } = await callRoute(ctx, "PATCH", "/api/v1/pricing/settings", body);
+  const { json } = await callRoute(ctx, "PATCH", "/api/v1/pricing/settings", body, { expectedRevision: ctx.approvedRevision });
   return { settings: (json as { data: unknown }).data };
 }
 

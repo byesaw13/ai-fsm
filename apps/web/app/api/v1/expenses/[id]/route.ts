@@ -6,6 +6,7 @@ import { appendAuditLog } from "@/lib/db/audit";
 import { logger } from "@/lib/logger";
 import { expenseCategorySchema, EXPENSE_COMMERCIAL_TAGS } from "@ai-fsm/domain";
 import { getPathId } from "@/lib/route-utils";
+import { enforceRevision, expectedRevision, expenseRevision, RevisionConflict, revisionConflictResponse } from "@/lib/approvals/revision";
 import { attachFuelExpenseToVehicle } from "@/lib/expenses/attach-fuel-expense";
 import { gallonsFromParsedReceipt, isFuelExpenseCategory } from "@/lib/expenses/fuel-from-receipt";
 
@@ -288,9 +289,11 @@ export const PATCH = withRole(["owner", "admin"], async (request, session) => {
 
 export const DELETE = withRole(["owner", "admin"], async (request, session) => {
   const id = getPathId(request.nextUrl.pathname);
+  const expected = expectedRevision(request);
 
   try {
     await withExpenseContext(session, async (client) => {
+      await enforceRevision(expected, () => expenseRevision(client, session.accountId, id, true));
       const existing = await client.query<{ id: string; vendor_name: string }>(
         `SELECT id, vendor_name FROM expenses WHERE id = $1 AND account_id = $2`,
         [id, session.accountId]
@@ -315,6 +318,7 @@ export const DELETE = withRole(["owner", "admin"], async (request, session) => {
 
     return NextResponse.json({ deleted: true });
   } catch (error) {
+    if (error instanceof RevisionConflict) return revisionConflictResponse(session.traceId);
     const err = error as Error & { code?: string };
     if (err.code === "NOT_FOUND") {
       return NextResponse.json(

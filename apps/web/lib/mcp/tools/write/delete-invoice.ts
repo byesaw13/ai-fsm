@@ -4,6 +4,8 @@ import { DESTRUCTIVE, money, NEEDS_APPROVAL } from "../shared";
 import { callRoute } from "./call-route";
 import { invoiceForSummary, invoiceId } from "./invoice-common";
 import { ownerHardDeleteInvoiceBlockReason } from "../../../invoices/delete-policy";
+import { withReadOnlySession } from "../../read-session";
+import { invoiceRevision } from "../../../approvals/revision";
 
 const inputShape = { invoice_id: invoiceId };
 const schema = z.object(inputShape);
@@ -23,12 +25,14 @@ export async function summarize(ctx: Session, input: unknown): Promise<ApprovalS
 
 export async function readRevision(ctx: Session, input: unknown): Promise<string | null> {
   const { invoice_id } = schema.parse(input);
-  return ((await invoiceForSummary(ctx, invoice_id)).updated_at_iso as string | null) ?? null;
+  const revision = await withReadOnlySession(ctx, (exec) => invoiceRevision(exec, ctx.accountId, invoice_id));
+  if (revision === undefined) throw new ToolUserError("Invoice not found");
+  return revision;
 }
 
 export async function run(ctx: Session, input: unknown): Promise<unknown> {
   const { invoice_id } = schema.parse(input);
-  await callRoute(ctx, "DELETE", `/api/v1/invoices/${invoice_id}`);
+  await callRoute(ctx, "DELETE", `/api/v1/invoices/${invoice_id}`, undefined, { expectedRevision: ctx.approvedRevision });
   return { invoice_id, deleted: true };
 }
 

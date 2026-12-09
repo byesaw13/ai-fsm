@@ -180,6 +180,8 @@ describe.skipIf(!enabled)("approval library (ai_fsm_web role)", () => {
     expect(fake.runs).toHaveLength(1);
     const ctx = fake.runs[0].ctx;
     expect(ctx).toMatchObject({ client: "claude", accountId: account, userId: owner2, role: "owner", allowCustomerSend: true });
+    // The approved revision goes to the tool, which hands it to its mutation route.
+    expect(ctx.approvedRevision).toBe("rev-1");
     expect(pushed.calls.at(-1)!.input.title).toBe("Done: Send estimate to Pat");
     const audit = await admin.query("SELECT action FROM audit_log WHERE entity_type = 'approval_request' AND entity_id = $1 ORDER BY created_at", [id]);
     expect(audit.rows.map((r) => r.action)).toEqual(["insert", "update"]);
@@ -190,6 +192,7 @@ describe.skipIf(!enabled)("approval library (ai_fsm_web role)", () => {
     await approveAndExecute(approver(), id, "notification");
     expect(fake.runs).toHaveLength(1);
     expect(fake.runs[0].ctx.allowCustomerSend).toBeUndefined();
+    expect(fake.runs[0].ctx.approvedRevision).toBe("rev-1");
   });
 
   it("approve twice → second throws \"already approved\", run called once", async () => {

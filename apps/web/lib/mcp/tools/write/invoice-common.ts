@@ -71,16 +71,13 @@ export async function readInvoice(ctx: Session, id: string) {
 
 /**
  * The invoice and its customer for an approval summary, read-only and
- * account-scoped; `updated_at_iso` is the revision (same text at filing and
- * at approval).
+ * account-scoped.
  */
 export async function invoiceForSummary(ctx: Session, id: string): Promise<Row> {
   const row = await withReadOnlySession(ctx, async (exec) => {
     const { rows } = await exec.query<Row>(
       `SELECT i.id, i.invoice_number, i.status, i.total_cents, i.paid_cents,
-              to_json(i.updated_at) #>> '{}' AS updated_at_iso,
-              c.name AS client_name, c.email AS client_email, c.phone AS client_phone,
-              c.sms_consent, c.preferred_contact
+              c.name AS client_name
          FROM invoices i
          JOIN clients c ON c.id = i.client_id
         WHERE i.id = $1 AND i.account_id = $2`,

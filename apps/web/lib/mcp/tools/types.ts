@@ -17,8 +17,11 @@ export interface ApprovalSummary {
  * The resolved owner/admin identity a tool runs as. `allowCustomerSend` is set
  * only by the approval executor (lib/approvals/execute.ts), and only for an
  * approved `customer_send` request; callRoute passes it to the loopback call.
+ * `approvedRevision` is set only by the executor, to the revision the owner
+ * approved: a risky tool passes it to its mutation route, which re-checks it
+ * under its own row lock (lib/approvals/revision.ts). Undefined = not set.
  */
-export type Session = AuthSession & { allowCustomerSend?: boolean };
+export type Session = AuthSession & { allowCustomerSend?: boolean; approvedRevision?: string | null };
 
 /**
  * Minimal query surface a tool needs. Backed in production by the

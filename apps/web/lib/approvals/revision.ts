@@ -1,0 +1,117 @@
+/**
+ * The approved-state precondition for risky writes (TASK-267 review fix).
+ *
+ * The approval executor compares the record's revision with the one the owner
+ * approved, but that check holds only the approval row's lock. So the
+ * executor also sends the approved revision to the mutation route
+ * (x-expected-revision); the route recomputes the same revision, with the
+ * same shared function, inside its own transaction after locking the rows
+ * (SELECT … FOR UPDATE), and refuses with 409 before doing anything if it
+ * differs. Routes ignore the precondition when the header is absent, so app
+ * users are unaffected.
+ */
+import { NextResponse } from "next/server";
+
+export const CHANGED = "It changed since the request; ask again";
+export const EXPECTED_REVISION_HEADER = "x-expected-revision";
+
+/** Minimal query surface: a pg client inside the route's transaction, or a read-only MCP executor. */
+export interface Querier {
+  query(text: string, params?: unknown[]): Promise<{ rows: any[] }>;
+}
+
+/** A revision may be null (no updated_at); JSON keeps null distinct, URI-encoding keeps the header ASCII. */
+export function encodeExpectedRevision(revision: string | null): string {
+  return encodeURIComponent(JSON.stringify(revision));
+}
+
+/** Absent → undefined (no precondition). A malformed header never matches. */
+export function expectedRevision(request: Request): { value?: string | null } | undefined {
+  const raw = request.headers.get(EXPECTED_REVISION_HEADER);
+  if (raw === null) return undefined;
+  try {
+    const value: unknown = JSON.parse(decodeURIComponent(raw));
+    if (value === null || typeof value === "string") return { value };
+  } catch {
+    // fall through
+  }
+  return {};
+}
+
+export class RevisionConflict extends Error {
+  readonly code = "REVISION_CONFLICT";
+  constructor() {
+    super(CHANGED);
+  }
+}
+
+/** Throws RevisionConflict unless `actual` is the approved revision. */
+export function assertRevision(expected: { value?: string | null }, actual: string | null): void {
+  if (expected.value === undefined || expected.value !== actual) throw new RevisionConflict();
+}
+
+export function revisionConflictResponse(traceId: string) {
+  return NextResponse.json({ error: { code: "CONFLICT", message: CHANGED, traceId } }, { status: 409 });
+}
+
+const lock = (forUpdate: boolean) => (forUpdate ? " FOR UPDATE" : "");
+
+/** One revision per entity, read by the tool at filing/approval and by the route under its lock. Undefined = not found. */
+export async function invoiceRevision(db: Querier, accountId: string, id: string, forUpdate = false) {
+  const { rows } = await db.query(
+    `SELECT to_json(updated_at) #>> '{}' AS revision FROM invoices WHERE id = $1 AND account_id = $2${lock(forUpdate)}`,
+    [id, accountId],
+  );
+  return rows[0] ? ((rows[0].revision as string | null) ?? null) : undefined;
+}
+
+/** Payments have no updated_at: the revision also covers status and amount. */
+export async function paymentRevision(db: Querier, accountId: string, id: string, forUpdate = false) {
+  const { rows } = await db.query(
+    `SELECT concat_ws('|', to_json(created_at) #>> '{}', status, amount_cents) AS revision
+       FROM payments WHERE id = $1 AND account_id = $2${lock(forUpdate)}`,
+    [id, accountId],
+  );
+  return rows[0] ? (rows[0].revision as string) : undefined;
+}
+
+export async function expenseRevision(db: Querier, accountId: string, id: string, forUpdate = false) {
+  const { rows } = await db.query(
+    `SELECT to_json(updated_at) #>> '{}' AS revision FROM expenses WHERE id = $1 AND account_id = $2${lock(forUpdate)}`,
+    [id, accountId],
+  );
+  return rows[0] ? ((rows[0].revision as string | null) ?? null) : undefined;
+}
+
+/** price_book is global: no account filter. */
+export async function priceBookRevision(db: Querier, id: string, forUpdate = false) {
+  const { rows } = await db.query(
+    `SELECT to_json(updated_at) #>> '{}' AS revision FROM price_book WHERE id = $1${lock(forUpdate)}`,
+    [id],
+  );
+  return rows[0] ? ((rows[0].revision as string | null) ?? null) : undefined;
+}
+
+/** Null when the account has no settings row yet (defaults apply). */
+export async function pricingSettingsRevision(db: Querier, accountId: string, forUpdate = false): Promise<string | null> {
+  const { rows } = await db.query(
+    `SELECT to_json(updated_at) #>> '{}' AS revision FROM business_pricing_settings WHERE account_id = $1${lock(forUpdate)}`,
+    [accountId],
+  );
+  return (rows[0]?.revision as string | null | undefined) ?? null;
+}
+
+/**
+ * In a route's transaction: when the request carries an expected revision,
+ * read the record's revision with its row locked (`read` must use FOR UPDATE)
+ * and throw RevisionConflict unless it matches. A missing record is left to
+ * the route's own not-found answer.
+ */
+export async function enforceRevision(
+  expected: { value?: string | null } | undefined,
+  read: () => Promise<string | null | undefined>,
+): Promise<void> {
+  if (!expected) return;
+  const actual = await read();
+  if (actual !== undefined) assertRevision(expected, actual);
+}

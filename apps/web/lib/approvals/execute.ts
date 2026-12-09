@@ -18,6 +18,7 @@ import type { AuthSession } from "../auth/middleware";
 import { findWriteTool } from "../mcp/tools";
 import { ToolUserError, type RiskKind, type Session } from "../mcp/tools/types";
 import { codeMatches } from "./codes";
+import { CHANGED } from "./revision";
 import {
   assertId, assertOwner, NOT_FOUND, ownerIds, ROW_COLUMNS,
   type ApprovalRow, type DecidedVia,
@@ -25,7 +26,6 @@ import {
 
 const MAX_CODE_ATTEMPTS = 5;
 const TOO_MANY = "Too many wrong codes; approve it in Dovetails";
-const CHANGED = "It changed since the request; ask again";
 const TITLE_MAX = 80;
 
 /** An error's class and SQLSTATE only: its message may quote row values. */
@@ -209,8 +209,15 @@ export async function approveAndExecute(
   const { row, owners } = decision;
 
   // Run the tool outside the transaction. Only an approved customer_send may
-  // reach a customer-send route.
-  const runCtx: Session = row.risk === "customer_send" ? { ...execCtx, allowCustomerSend: true } : execCtx;
+  // reach a customer-send route. The check above held only the approval row's
+  // lock, so the tool also hands the approved revision to its mutation route,
+  // which re-checks it under the record's own row lock before acting
+  // (lib/approvals/revision.ts): an edit landing in between is refused there.
+  const runCtx: Session = {
+    ...execCtx,
+    ...(row.risk === "customer_send" ? { allowCustomerSend: true } : {}),
+    ...(tool!.readRevision ? { approvedRevision: row.revision } : {}),
+  };
   let result: unknown = null;
   let error: string | null = null;
   try {

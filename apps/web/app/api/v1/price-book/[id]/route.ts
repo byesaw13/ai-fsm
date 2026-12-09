@@ -6,6 +6,7 @@ import { withDbSession } from "@/lib/db";
 import { appendAuditLog } from "@/lib/db/audit";
 import { logger } from "@/lib/logger";
 import { priceBookPatchError } from "@/lib/pricing/price-book-patch";
+import { enforceRevision, expectedRevision, priceBookRevision, RevisionConflict, revisionConflictResponse } from "@/lib/approvals/revision";
 
 export const dynamic = "force-dynamic";
 
@@ -65,9 +66,11 @@ export const PATCH = withRole(["owner"], async (request: NextRequest, session: A
     return fail(400, "VALIDATION_ERROR", "Invalid request body", session.traceId, { issues: parsed.error.issues });
   }
   const patch = parsed.data as Partial<Record<Column, unknown>>;
+  const expected = expectedRevision(request);
 
   try {
     const result = await withDbSession(session, async (client) => {
+      await enforceRevision(expected, () => priceBookRevision(client, id, true));
       const { rows: before } = await client.query<Record<string, unknown>>(
         `SELECT * FROM price_book WHERE id = $1 FOR UPDATE`,
         [id],
@@ -102,6 +105,7 @@ export const PATCH = withRole(["owner"], async (request: NextRequest, session: A
     if ("error" in result) return fail(400, "VALIDATION_ERROR", result.error as string, session.traceId);
     return NextResponse.json({ data: result.row });
   } catch (error) {
+    if (error instanceof RevisionConflict) return revisionConflictResponse(session.traceId);
     logger.error("[price-book PATCH]", error, { traceId: session.traceId });
     return fail(500, "INTERNAL_ERROR", "Failed to update price-book item", session.traceId);
   }

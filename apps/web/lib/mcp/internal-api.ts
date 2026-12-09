@@ -1,5 +1,6 @@
 import { ToolUserError } from "./tools/types";
 import { INTERNAL_SECRET_HEADER, internalApiSecret, resolveServiceOwner } from "../auth/service-token";
+import { EXPECTED_REVISION_HEADER, encodeExpectedRevision } from "../approvals/revision";
 
 /**
  * Write tools call ai-fsm's own /api/v1 route handlers over loopback, so every
@@ -71,7 +72,11 @@ export async function callInternalApi(
   method: InternalMethod,
   path: string,
   body: unknown,
-  opts: { traceId: string; accountId: string; allowCustomerSend?: boolean; plainConflict?: boolean },
+  opts: {
+    traceId: string; accountId: string; allowCustomerSend?: boolean; plainConflict?: boolean;
+    /** The approved revision the route must still see under its lock (lib/approvals/revision.ts). */
+    expectedRevision?: string | null;
+  },
 ): Promise<{ status: number; json: unknown }> {
   if (!path.startsWith("/api/v1/") || path.includes("..") || (CUSTOMER_SEND_PATH.test(path) && !opts.allowCustomerSend)) {
     throw new Error(`write tool path not allowed: ${path}`);
@@ -89,6 +94,9 @@ export async function callInternalApi(
     accept: "application/json",
   };
   headers["x-trace-id"] = opts.traceId;
+  if (opts.expectedRevision !== undefined) {
+    headers[EXPECTED_REVISION_HEADER] = encodeExpectedRevision(opts.expectedRevision);
+  }
   // A redirect would mean we are not talking to our own route handler.
   const init: RequestInit = { method, headers, cache: "no-store", redirect: "error" };
   if (method !== "GET") {

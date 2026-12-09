@@ -3,6 +3,7 @@ import { withRole } from "@/lib/auth/middleware";
 import { canSendInvoices } from "@/lib/auth/permissions";
 import { logger } from "@/lib/logger";
 import { sendInvoice } from "@/lib/invoices/send";
+import { expectedRevision } from "@/lib/approvals/revision";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,7 @@ export const POST = withRole(["owner", "admin"], async (request, session) => {
   }
 
   try {
-    const result = await sendInvoice(session, id);
+    const result = await sendInvoice(session, id, { expectedRevision: expectedRevision(request) });
 
     if (result.status === 404) {
       return NextResponse.json({ error: { code: "NOT_FOUND", message: "Invoice not found" } }, { status: 404 });
