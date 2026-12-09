@@ -48,6 +48,12 @@ import recordPayment from "./write/record-payment";
 import sendInvoice from "./write/send-invoice";
 import deleteInvoice from "./write/delete-invoice";
 import deletePayment from "./write/delete-payment";
+import listExpenses from "./list-expenses";
+import getExpense from "./get-expense";
+import createExpense from "./write/create-expense";
+import updateExpense from "./write/update-expense";
+import setExpenseLines from "./write/set-expense-lines";
+import deleteExpense from "./write/delete-expense";
 
 /** Read-only tools: run in a read-only, RLS-scoped transaction (or, with `routes`, through GET /api/v1). */
 export const readTools: ToolModule[] = [
@@ -74,6 +80,8 @@ export const readTools: ToolModule[] = [
   getApprovalStatus,
   listCommitments,
   listInvoices,
+  listExpenses,
+  getExpense,
 ];
 
 /** Write tools: call /api/v1 routes only (never SQL), destructiveHint: true. */
@@ -103,6 +111,10 @@ export const writeTools: WriteToolModule[] = [
   sendInvoice,
   deleteInvoice,
   deletePayment,
+  createExpense,
+  updateExpense,
+  setExpenseLines,
+  deleteExpense,
 ];
 
 /** Push tools: reach owner users only (never a customer); DovetailsOS only. */

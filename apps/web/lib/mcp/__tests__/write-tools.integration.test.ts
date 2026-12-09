@@ -116,6 +116,9 @@ import { POST as SEND_POST } from "../../../app/api/v1/invoices/[id]/send/route"
 import { DELETE as PAYMENT_DELETE } from "../../../app/api/v1/payments/[id]/route";
 import { POST as DEPOSIT_INVOICE_POST } from "../../../app/api/v1/jobs/[id]/deposit-invoice/route";
 import { POST as PROGRESS_INVOICE_POST } from "../../../app/api/v1/jobs/[id]/progress-invoice/route";
+import { GET as EXPENSES_GET, POST as EXPENSES_POST } from "../../../app/api/v1/expenses/route";
+import { GET as EXPENSE_GET, PATCH as EXPENSE_PATCH, DELETE as EXPENSE_DELETE } from "../../../app/api/v1/expenses/[id]/route";
+import { PUT as EXPENSE_LINES_PUT } from "../../../app/api/v1/expenses/[id]/line-items/route";
 import { createSession } from "../../auth/session";
 import { INTERNAL_SECRET_HEADER, internalApiSecret } from "../../auth/service-token";
 import createDraftEstimateTool from "../tools/write/create-draft-estimate";
@@ -162,6 +165,12 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ["POST", /^\/api\/v1\/invoices\/[^/]+\/payments$/, PAYMENTS_POST],
   ["POST", /^\/api\/v1\/invoices\/[^/]+\/send$/, SEND_POST],
   ["DELETE", /^\/api\/v1\/payments\/[^/]+$/, PAYMENT_DELETE],
+  ["GET", /^\/api\/v1\/expenses$/, EXPENSES_GET],
+  ["POST", /^\/api\/v1\/expenses$/, EXPENSES_POST],
+  ["GET", /^\/api\/v1\/expenses\/[^/]+$/, EXPENSE_GET],
+  ["PATCH", /^\/api\/v1\/expenses\/[^/]+$/, EXPENSE_PATCH],
+  ["DELETE", /^\/api\/v1\/expenses\/[^/]+$/, EXPENSE_DELETE],
+  ["PUT", /^\/api\/v1\/expenses\/[^/]+\/line-items$/, EXPENSE_LINES_PUT],
   ["POST", /^\/api\/v1\/jobs\/[^/]+\/deposit-invoice$/, DEPOSIT_INVOICE_POST],
   ["POST", /^\/api\/v1\/jobs\/[^/]+\/progress-invoice$/, PROGRESS_INVOICE_POST],
 ];
@@ -1276,6 +1285,100 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       expect(dos).toHaveLength(27);
       expect(dos).not.toContain("send_invoice");
       expect(await listToolNames(CLIENT)).toEqual(expect.arrayContaining(["list_invoices", "send_invoice", "delete_payment"]));
+    });
+  });
+
+  describe("expense tools", () => {
+    const ex: Record<string, string> = {};
+
+    it("create_expense adds an expense through POST /api/v1/expenses", async () => {
+      const r = await call("create_expense", {
+        vendor_name: "Home Depot", category: "materials", amount_cents: 8412, expense_date: "2026-12-03", job_id: fx.jobWork, notes: "screws",
+      });
+      expect(r.isError).toBe(false);
+      expect(r.body.expense).toMatchObject({
+        id: expect.stringMatching(UUID), vendor_name: "Home Depot", category: "materials",
+        amount: { cents: 8412, formatted: "$84.12" }, expense_date: "2026-12-03", job_id: fx.jobWork, job_title: "Deck",
+      });
+      ex.main = r.body.expense.id;
+      expectAttributed(await auditRows("expense", ex.main));
+    });
+
+    it("get_expense and list_expenses read it back, with filters", async () => {
+      const g = await call("get_expense", { expense_id: ex.main });
+      expect(g.isError).toBe(false);
+      expect(g.body.expense).toMatchObject({ id: ex.main, vendor_name: "Home Depot", amount: { cents: 8412 }, notes: "screws" });
+      expect((await call("get_expense", { expense_id: randomUUID() })).isError).toBe(true);
+
+      const l = await call("list_expenses", { job_id: fx.jobWork, category: "materials", since: "2026-12-01", limit: 10 });
+      expect(l.isError).toBe(false);
+      expect(l.body.expenses.map((e: { id: string }) => e.id)).toEqual([ex.main]);
+      const none = await call("list_expenses", { since: "2026-12-04" });
+      expect(none.body.expenses.map((e: { id: string }) => e.id)).not.toContain(ex.main);
+      expect((await call("list_expenses", { category: "fuel", job_id: fx.jobWork })).body.expenses).toEqual([]);
+    });
+
+    it("update_expense edits through PATCH; an empty edit is refused", async () => {
+      const r = await call("update_expense", { expense_id: ex.main, amount_cents: 9000, notes: null, billable: false });
+      expect(r.isError).toBe(false);
+      expect(r.body.expense).toMatchObject({ amount: { cents: 9000, formatted: "$90.00" }, notes: null });
+      expect((await call("update_expense", { expense_id: ex.main })).isError).toBe(true);
+      expect((await call("update_expense", { expense_id: ex.main, amount_cents: 8412 })).isError).toBe(false);
+    });
+
+    it("set_expense_lines replaces the receipt lines through PUT", async () => {
+      const r = await call("set_expense_lines", {
+        expense_id: ex.main,
+        line_items: [{ name: "Deck screws", quantity: 2, unit_cost_cents: 3000 }, { name: "Brackets", unit_cost_cents: 2412 }],
+      });
+      expect(r.isError).toBe(false);
+      expect(r.body.line_items).toHaveLength(2);
+      expect(r.body.line_items[0]).toMatchObject({ name: "Deck screws", quantity: 2, unit_cost: { cents: 3000 } });
+      const again = await call("set_expense_lines", { expense_id: ex.main, line_items: [{ name: "Only one", unit_cost_cents: 8412 }] });
+      expect(again.body.line_items).toHaveLength(1);
+      const n = (await admin.query("SELECT count(*) FROM expense_line_items WHERE expense_id = $1", [ex.main])).rows[0].count;
+      expect(Number(n)).toBe(1);
+    });
+
+    it("delete_expense files an approval and leaves the expense; approving on the screen deletes it", async () => {
+      const r = await call("delete_expense", { expense_id: ex.main });
+      expect(r.isError).toBe(false);
+      expect(r.body).toMatchObject({ status: "awaiting_approval", summary: "Delete expense $84.12" });
+      const filed = (await admin.query(
+        "SELECT risk, entity_type, entity_id, summary_body FROM approval_requests WHERE id = $1", [r.body.approval_id],
+      )).rows[0];
+      expect(filed).toEqual({
+        risk: "delete", entity_type: "expense", entity_id: ex.main,
+        summary_body: "Home Depot · 2026-12-03 · Deck · permanent",
+      });
+      expect((await admin.query("SELECT 1 FROM expenses WHERE id = $1", [ex.main])).rowCount).toBe(1);
+
+      cookieSession.token = await createSession({ userId: ownerA, accountId: accountA, role: "owner" });
+      cookieSession.once = true;
+      const res = await APPROVE_POST(
+        new NextRequest(`http://localhost/api/v1/approvals/${r.body.approval_id}/approve`, {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ via: "screen" }),
+        }),
+      );
+      cookieSession.token = undefined;
+      expect(res.status).toBe(200);
+      expect((await res.json()).data).toMatchObject({ status: "approved", error: null });
+      expect((await admin.query("SELECT 1 FROM expenses WHERE id = $1", [ex.main])).rowCount).toBe(0);
+    });
+
+    it("delete_expense for a missing expense is refused and files nothing", async () => {
+      const n = Number((await admin.query("SELECT count(*) FROM approval_requests WHERE account_id = $1", [accountA])).rows[0].count);
+      const r = await call("delete_expense", { expense_id: randomUUID() });
+      expect(r.isError).toBe(true);
+      expect(r.body.error).toBe("Expense not found");
+      expect(Number((await admin.query("SELECT count(*) FROM approval_requests WHERE account_id = $1", [accountA])).rows[0].count)).toBe(n);
+    });
+
+    it("dovetails-os still sees exactly its 27 tools; claude sees the expense tools", async () => {
+      expect(await listToolNames("dovetails-os")).toHaveLength(27);
+      expect(await listToolNames(CLIENT)).toEqual(
+        expect.arrayContaining(["list_expenses", "get_expense", "create_expense", "update_expense", "set_expense_lines", "delete_expense"]),
+      );
     });
   });
 
