@@ -58,7 +58,7 @@ function isCode(text: string): boolean {
     /^[a-z0-9_.:/?=&@#-]*$/.test(t) || // ids, routes, keys
     t === "use client" ||
     (t.includes("/") && !/\s/.test(t)) ||
-    /^(\[|[a-z]|POST |GET |You |Summarize |Prior estimates)/.test(t) || // logs and prompts
+    /^(\[|[a-z]|POST |GET |PATCH |PUT |DELETE |You |Summarize |Prior estimates)/.test(t) || // logs and prompts
     /\b(SELECT|INSERT|UPDATE|DELETE|FROM|WHERE|JOIN)\b/.test(t)
   );
 }

@@ -124,6 +124,7 @@ import { PATCH as PRICE_BOOK_PATCH } from "../../../app/api/v1/price-book/[id]/r
 import { POST as ACTION_ITEMS_POST } from "../../../app/api/v1/action-items/route";
 import { POST as NOTES_POST } from "../../../app/api/v1/properties/[id]/notes/route";
 import { POST as CLIENTS_POST } from "../../../app/api/v1/clients/route";
+import { GET as CLIENT_GET, PATCH as CLIENT_PATCH } from "../../../app/api/v1/clients/[id]/route";
 import { GET as PROPERTIES_GET, POST as PROPERTIES_POST } from "../../../app/api/v1/properties/route";
 import { POST as PROPERTY_CONTACTS_POST } from "../../../app/api/v1/properties/[id]/contacts/route";
 import { GET as APPROVALS_GET } from "../../../app/api/v1/approvals/route";
@@ -176,6 +177,8 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ["POST", /^\/api\/v1\/properties\/[^/]+\/notes$/, NOTES_POST],
   ["POST", /^\/api\/v1\/action-items$/, ACTION_ITEMS_POST],
   ["POST", /^\/api\/v1\/clients$/, CLIENTS_POST],
+  ["GET", /^\/api\/v1\/clients\/[^/]+$/, CLIENT_GET],
+  ["PATCH", /^\/api\/v1\/clients\/[^/]+$/, CLIENT_PATCH],
   ["GET", /^\/api\/v1\/properties$/, PROPERTIES_GET],
   ["POST", /^\/api\/v1\/properties$/, PROPERTIES_POST],
   ["POST", /^\/api\/v1\/properties\/[^/]+\/contacts$/, PROPERTY_CONTACTS_POST],
@@ -999,6 +1002,21 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
 
     const again = await call("create_client", { name: "Rita R.", phone: `(${phone.slice(0, 3)}) ${phone.slice(3, 6)}-${phone.slice(6)}` });
     expect(again.body).toMatchObject({ client_id: made.body.client_id, already_existed: true });
+  });
+
+  it("update_client sets email and company, appends notes, and is audited", async () => {
+    const made = await call("create_client", { name: "Ula Update", client_type: "realtor", notes: "First line" });
+    const id = made.body.client_id;
+    const r = await call("update_client", {
+      client_id: id, email: `ula-${randomUUID()}@example.test`, company_name: "Modern Group", add_to_notes: "License 079469",
+    });
+    expect(r.isError, JSON.stringify(r.body)).toBe(false);
+    expect(r.body.changed.map((c: any) => c.field)).toEqual(["company_name", "email", "notes"]);
+    const { rows } = await admin.query("SELECT company_name, notes, relationship_type FROM clients WHERE id = $1", [id]);
+    expect(rows[0]).toEqual({ company_name: "Modern Group", notes: "First line\nLicense 079469", relationship_type: "realtor" });
+    expectAttributed(await auditRows("client", id));
+    const same = await call("update_client", { client_id: id, company_name: "Modern Group" });
+    expect(same.body.changed).toEqual([]);
   });
 
   it("create_property adds a realtor's listing with the seller as owner, once per address; the invoice can then be sponsored", async () => {

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { withRole } from "@/lib/auth/middleware";
 import type { AuthSession } from "@/lib/auth/middleware";
-import { getPool, queryOne } from "@/lib/db";
+import { getPool, queryOneForSession } from "@/lib/db";
 import { normalizeClientName } from "@/lib/crm/normalization";
 import { appendAuditLog } from "@/lib/db/audit";
 import { logger } from "@/lib/logger";
@@ -47,7 +47,8 @@ const patchClientBody = z
 
 export const GET = withRole(["owner", "admin"], async (_request: NextRequest, session: AuthSession) => {
   const id = getPathId(_request.nextUrl.pathname);
-  const row = await queryOne(
+  const row = await queryOneForSession(
+    session,
     `SELECT c.*, 
             COUNT(DISTINCT p.id)::int AS property_count,
             COUNT(DISTINCT j.id)::int AS job_count,
@@ -96,8 +97,8 @@ export const PATCH = withRole(["owner", "admin"], async (request: NextRequest, s
   try {
     await client.query("BEGIN");
     await client.query(
-      `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true), set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role]
+      `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true), set_config('app.current_role', $3, true), set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""]
     );
 
     const before = await client.query(`SELECT * FROM clients WHERE id = $1 AND account_id = $2`, [id, session.accountId]);
@@ -233,8 +234,8 @@ export const DELETE = withRole(["owner", "admin"], async (request: NextRequest, 
   try {
     await client.query("BEGIN");
     await client.query(
-      `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true), set_config('app.current_role', $3, true)`,
-      [session.userId, session.accountId, session.role]
+      `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true), set_config('app.current_role', $3, true), set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""]
     );
 
     const existing = await client.query<{ id: string; name: string }>(
