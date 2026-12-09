@@ -41,6 +41,25 @@ export function sameAddress(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+/** Both known and different (case and spacing ignored); a missing value never conflicts. */
+function conflicts(a: unknown, b: string | undefined): boolean {
+  const norm = (v: unknown) => (typeof v === "string" ? v.toLowerCase().replace(/\s+/g, " ").trim() : "");
+  return !!norm(a) && !!norm(b) && norm(a) !== norm(b);
+}
+
+/** Same street and no conflicting town, state or zip. */
+export function sameProperty(
+  existing: Record<string, unknown>,
+  args: { address: string; city?: string; state?: string; zip?: string },
+): boolean {
+  return (
+    sameAddress(String(existing.address ?? ""), args.address) &&
+    !conflicts(existing.city, args.city) &&
+    !conflicts(existing.state, args.state) &&
+    !conflicts(existing.zip, args.zip)
+  );
+}
+
 type Contact = { contact_id: unknown; role: unknown; name: string };
 
 export async function run(ctx: Session, input: unknown): Promise<unknown> {
@@ -51,9 +70,7 @@ export async function run(ctx: Session, input: unknown): Promise<unknown> {
     "GET",
     `/api/v1/properties?client_id=${encodeURIComponent(args.client_id)}&limit=200`,
   );
-  const existing = (listed as { data: Array<Record<string, unknown>> }).data.find((p) =>
-    sameAddress(String(p.address ?? ""), args.address),
-  );
+  const existing = (listed as { data: Array<Record<string, unknown>> }).data.find((p) => sameProperty(p, args));
   if (existing) {
     return {
       property_id: existing.id,
@@ -112,7 +129,7 @@ const tool: WriteToolModule = {
   name: "create_property",
   title: "Create property",
   description:
-    "Add a property for a customer, with that customer's role (owner, realtor or property manager) and, when the customer is not the owner, the owner's name. Needed before an invoice or estimate can be realtor-sponsored (then use update_invoice with property_id). Returns the existing property instead if this customer already has one at the same address. Audit logged; nothing is sent.",
+    "Add a property for a customer, with that customer's role (owner, realtor or property manager) and, when the customer is not the owner, the owner's name. Needed before an invoice or estimate can be realtor-sponsored (then use update_invoice with property_id). Returns the existing property instead if this customer already has one at the same address (and no different town, state or zip). Audit logged; nothing is sent.",
   inputShape,
   annotations: DESTRUCTIVE,
   hiddenFrom: ["dovetails-os"],
