@@ -111,10 +111,20 @@ export async function mergeJobs(
 
   for (const table of MOVED_BY_ENTITY) {
     const unique = table === "document_links" ? "paperless_doc_id" : table === "asset_links" ? "homebox_item_id" : null;
+    // A document or Homebox item may be linked once per job: move one link per
+    // item (the oldest) and only when the kept job lacks it; any extra link
+    // stays on its archived duplicate.
     const r = (await db.query(
       `UPDATE ${table} t SET entity_id = $1
         WHERE t.entity_type = 'job' AND t.entity_id = ANY($2::uuid[]) AND t.account_id = $3
-        ${unique ? `AND NOT EXISTS (SELECT 1 FROM ${table} k WHERE k.account_id = t.account_id AND k.entity_type = 'job' AND k.entity_id = $1 AND k.${unique} = t.${unique})` : ""}`,
+        ${
+          unique
+            ? `AND t.id IN (SELECT DISTINCT ON (s.${unique}) s.id FROM ${table} s
+                             WHERE s.entity_type = 'job' AND s.entity_id = ANY($2::uuid[]) AND s.account_id = $3
+                             ORDER BY s.${unique}, s.created_at, s.id)
+               AND NOT EXISTS (SELECT 1 FROM ${table} k WHERE k.account_id = t.account_id AND k.entity_type = 'job' AND k.entity_id = $1 AND k.${unique} = t.${unique})`
+            : ""
+        }`,
       params,
     )) as { rowCount?: number };
     count(table, r.rowCount);

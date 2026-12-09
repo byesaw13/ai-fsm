@@ -1212,6 +1212,30 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       expect((await admin.query("SELECT status FROM jobs WHERE id = $1", [dup])).rows[0].status).toBe("draft");
     });
 
+    it("merge_jobs moves one link when two duplicates link the same document or item", async () => {
+      const keep = await newJob("Shed");
+      const dupA = await newJob("Shed");
+      const dupB = await newJob("Shed");
+      for (const d of [dupA, dupB]) {
+        await admin.query(
+          "INSERT INTO document_links (account_id, entity_type, entity_id, paperless_doc_id, created_by) VALUES ($1, 'job', $2, 4242, $3)",
+          [accountA, d, ownerA],
+        );
+        await admin.query(
+          "INSERT INTO asset_links (account_id, entity_type, entity_id, homebox_item_id, created_by) VALUES ($1, 'job', $2, 'hb-ladder', $3)",
+          [accountA, d, ownerA],
+        );
+      }
+      const r = await call("merge_jobs", { keep_job_id: keep, duplicate_job_ids: [dupA, dupB] });
+      const ok = await call("approve_request", { approval_id: r.body.approval_id, code: codeFor(r.body.approval_id) });
+      expect(ok.isError, JSON.stringify(ok.body)).toBe(false);
+      expect(ok.body.approval?.status ?? ok.body.status, JSON.stringify(ok.body)).toBe("approved");
+      for (const t of ["document_links", "asset_links"]) {
+        const n = Number((await admin.query(`SELECT count(*) FROM ${t} WHERE entity_type = 'job' AND entity_id = $1`, [keep])).rows[0].count);
+        expect(n, t).toBe(1);
+      }
+    });
+
     it("a merge whose jobs changed after the request is refused at approval", async () => {
       const keep = await newJob("Fence");
       const dup = await newJob("Fence");
