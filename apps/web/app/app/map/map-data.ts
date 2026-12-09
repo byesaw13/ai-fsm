@@ -47,7 +47,7 @@ export const BRANCHES: MapNode[] = [
     kind: "branch",
     step: 2,
     intended: "Who we talk to, how they want to be reached, and who can open the customer page.",
-    built: "Accepting a request creates the customer. The screen says Customers. The customer can later change phone and email from a link, with no password. With the Dovetails Phone app on the business phone, calls and texts with a customer's number land on their page, and a missed call stays in Call back until you call or text them.",
+    built: "Accepting a request creates the customer. The screen says Customers. The customer can later change phone and email from a link, with no password. With the Dovetails Phone app on the business phone, calls and texts with a customer's number land on their page, and a missed call stays in Call back until you call or text them. A text about a job that is already open goes on that job; a new draft job is made only when the customer has no open job, and a text the app is unsure about never makes one. A text the phone sends again (for example after the app moves to a new phone) is logged once.",
     records: [
       { name: "clients", holds: "Name, phone, email, preferred contact, and text consent." },
       { name: "communications_log", holds: "Every text and call with the customer: when, which way, and how it ended." },

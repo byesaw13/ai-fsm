@@ -1,4 +1,5 @@
 import { query } from "@/lib/db";
+import { parsePhoneEventId } from "@/lib/phone-app/event-key";
 
 export interface LogCommunicationOpts {
   accountId: string;
@@ -47,6 +48,7 @@ export interface LogCommunicationOpts {
  * duplicates and to back-fill linkage (e.g. job_id) afterwards.
  */
 export async function logCommunication(opts: LogCommunicationOpts): Promise<string | null> {
+  if (await phoneEventLogged(opts.accountId, opts.externalId, opts.counterpartAddress)) return null;
   const rows = await query<{ id: string }>(
     `INSERT INTO communications_log
        (account_id, channel, direction, outcome, client_id, booking_request_id,
@@ -77,6 +79,31 @@ export async function logCommunication(opts: LogCommunicationOpts): Promise<stri
     ]
   );
   return rows[0]?.id ?? null;
+}
+
+/**
+ * Whether a Dovetails Phone text or call is already logged under another
+ * device id: same kind, same direction prefix, same phone-side time, same
+ * counterpart. A reinstalled or moved phone app re-sends its backfill window
+ * with a new device id, which the external_id unique index cannot catch.
+ * False for ids that are not phone event ids.
+ */
+export async function phoneEventLogged(
+  accountId: string,
+  externalId: string | null | undefined,
+  counterpart: string | null | undefined,
+): Promise<boolean> {
+  const key = parsePhoneEventId(externalId);
+  if (!key) return false;
+  const rows = await query<{ found: number }>(
+    `SELECT 1 AS found FROM communications_log
+      WHERE account_id = $1
+        AND external_id LIKE $2 AND external_id LIKE $3
+        AND counterpart_address IS NOT DISTINCT FROM $4
+      LIMIT 1`,
+    [accountId, `${key.prefix}:%`, `%:${key.kind}:%:${key.timeMs}`, counterpart ?? null],
+  );
+  return rows.length > 0;
 }
 
 /**
