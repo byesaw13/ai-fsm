@@ -4,7 +4,9 @@
 -- hang on a client / property / visit, or on nothing at all (entity_type 'none',
 -- entity_id NULL), so widen the entity_type check, allow a NULL entity_id and add
 -- a free-text notes column. RLS (084) is untouched.
--- Idempotent: safe to run twice.
+-- Idempotent: safe to run twice. One transaction so the index swap is atomic.
+
+BEGIN;
 
 ALTER TABLE action_items DROP CONSTRAINT IF EXISTS action_items_entity_type_check;
 ALTER TABLE action_items
@@ -22,6 +24,8 @@ DROP INDEX IF EXISTS action_items_open_unique;
 CREATE UNIQUE INDEX action_items_open_unique
   ON action_items (account_id, entity_id, action_type)
   WHERE resolved_at IS NULL AND source_capture_id IS NULL AND action_type <> 'commitment';
+
+COMMIT;
 
 -- Rollback (only works once no commitment rows exist: delete or migrate rows with
 -- action_type = 'commitment', entity_type in ('client','property','visit','none')

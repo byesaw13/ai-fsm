@@ -42,5 +42,10 @@ Acceptance Criteria:
 Test Plan:
 - Unit and integration tests per the plan: approve, decline, expired, locked, double approval, route refusal, client filter.
 
+Deploy notes:
+- Order: build the new web and worker images first, then apply migrations 231-232, then swap the containers immediately (keep the window to seconds), at a quiet time.
+- Why: 232 narrows `action_items_open_unique` with `action_type <> 'commitment'`. The old `ON CONFLICT ... WHERE resolved_at IS NULL AND source_capture_id IS NULL` in deposit-request.ts no longer infers that index, so estimate approvals (including customer portal approvals) fail until the new image is running. The new predicate works against both the old and new index.
+- Checklist: 231 adds an RLS table and 232 adds a column, so run the `scripts/db-provision-runtime.sh` grants if production's runtime role needs them (a deploy-time step, as for 225 and 229).
+
 Related:
 TASK-261, TASK-265, TASK-266
