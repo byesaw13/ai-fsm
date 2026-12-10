@@ -2271,7 +2271,8 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
                 ($1, '2026-11-20', 'stop', '2026-11-20T13:10:00Z', '2026-11-20T16:40:00Z', '12 Elm St', NULL, 42.80002, -71.30001, NULL, false),
                 ($1, '2026-11-20', 'stop', '2026-11-20T17:00:00Z', '2026-11-20T18:00:00Z', 'Home', 'home', 42.9, -71.4, NULL, false),
                 ($1, '2026-11-20', 'stop', '2026-11-20T19:00:00Z', '2026-11-20T19:02:00Z', '12 Elm St', NULL, 42.8, -71.3, NULL, true),
-                ($1, '2026-11-20', 'stop', '2026-11-20T20:10:00Z', '2026-11-20T21:00:00Z', '49 Irving St, Derry, NH 03038, USA', NULL, 42.88, -71.32, NULL, false)`,
+                ($1, '2026-11-20', 'stop', '2026-11-20T20:10:00Z', '2026-11-20T21:00:00Z', '49 Irving St, Derry, NH 03038, USA', NULL, 42.88, -71.32, NULL, false),
+                ($1, '2026-11-21', 'stop', '2026-11-21T14:00:00Z', '2026-11-21T15:00:00Z', '12 Elm St', NULL, 42.8, -71.3, NULL, false)`,
         [accountA],
       );
     });
@@ -2289,6 +2290,9 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       expect(out.body.visit).toMatchObject({ recorded_arrived_at: null, recorded_departed_at: "2026-11-20T20:00:00.000Z" });
       expect(out.body.suggestion).toMatchObject({ found: true, arrived_at: "2026-11-20T13:10:00.000Z", departed_at: "2026-11-20T16:40:00.000Z", stops: 1 });
       expect(out.body.visits.map((v: { visit_id: string }) => v.visit_id)).toContain(fx.visit);
+      // A wider range still suggests only from the visit's own day.
+      const wide = await call("get_vehicle_history", { visit_id: fx.visit, date: "2026-11-20", to_date: "2026-11-21" });
+      expect(wide.body.suggestion).toMatchObject({ arrived_at: "2026-11-20T13:10:00.000Z", departed_at: "2026-11-20T16:40:00.000Z", stops: 1 });
       const noisy = await call("get_vehicle_history", { date: "2026-11-20", include_noise: true, include_drives: false });
       expect(noisy.body.timeline.map((t: { kind: string }) => t.kind)).toEqual(["stop", "stop", "stop"]);
     });

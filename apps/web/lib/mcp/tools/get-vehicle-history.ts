@@ -42,7 +42,12 @@ type Property = {
   geofence_radius_feet: number | null;
 };
 
-const DIRECTIONS = new Set(["n", "s", "e", "w", "north", "south", "east", "west"]);
+const DIRECTIONS = new Set(["n", "s", "e", "w", "ne", "nw", "se", "sw", "north", "south", "east", "west"]);
+const SUFFIXES = new Set([
+  "st", "street", "rd", "road", "ave", "av", "avenue", "dr", "drive", "ln", "lane", "ct", "court", "cir", "circle",
+  "blvd", "boulevard", "way", "pl", "place", "ter", "terrace", "tpke", "turnpike", "hwy", "highway", "pkwy", "parkway",
+  "trl", "trail", "sq", "square", "apt", "unit", "ste", "suite",
+]);
 
 /**
  * "49 irving" from "49 Irving St, Derry, NH" or "49-51 Irving"; null without a
@@ -53,8 +58,10 @@ export function addressKey(address: string | null | undefined): string | null {
   const street = (address ?? "").split(",")[0].toLowerCase().replace(/[.#]/g, " ");
   const m = /^\s*(\d+[a-z]?)(?:\s*-\s*\d+[a-z]?)?\s+(.*)$/.exec(street);
   if (!m) return null;
-  const word = m[2].split(/\s+/).find((w) => w && !DIRECTIONS.has(w));
-  return word ? `${m[1]} ${word}` : null;
+  // The whole street name, without direction, suffix or unit words, so
+  // "12 Old Coach Rd" and "12 Old Derry Rd" stay apart.
+  const words = m[2].split(/\s+/).filter((w) => w && !DIRECTIONS.has(w) && !SUFFIXES.has(w) && !/^\d+[a-z]?$/.test(w));
+  return words.length ? `${m[1]} ${words.join(" ")}` : null;
 }
 type Visit = {
   id: string;
@@ -224,8 +231,15 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
   };
 
   if (visit) {
+    // Only the visit's own business day, even when a wider range was asked for.
+    const dayOf = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: BUSINESS_TIMEZONE }).format(new Date(iso));
     const atProperty = visit.property_id
-      ? timeline.filter((t) => t.kind === "stop" && (t as { near?: { property_id: string } | null }).near?.property_id === visit!.property_id)
+      ? timeline.filter(
+          (t) =>
+            t.kind === "stop" &&
+            dayOf((t as { started_at: string }).started_at) === visitDay &&
+            (t as { near?: { property_id: string } | null }).near?.property_id === visit!.property_id,
+        )
       : [];
     out.visit = {
       visit_id: visit.id, status: visit.status, job_title: visit.job_title, client_name: visit.client_name, address: visit.address,
