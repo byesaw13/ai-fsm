@@ -80,6 +80,23 @@ import createExpense from "./write/create-expense";
 import updateExpense from "./write/update-expense";
 import setExpenseLines from "./write/set-expense-lines";
 import deleteExpense from "./write/delete-expense";
+import listWorkOrders from "./list-work-orders";
+import getWorkOrder from "./get-work-order";
+import listChangeOrders from "./list-change-orders";
+import searchEverything from "./search-everything";
+import createWorkOrder from "./write/create-work-order";
+import updateWorkOrder from "./write/update-work-order";
+import completeWorkOrder from "./write/complete-work-order";
+import splitWorkOrder from "./write/split-work-order";
+import deleteWorkOrder from "./write/delete-work-order";
+import setWorkOrderTaskOutcome from "./write/set-work-order-task-outcome";
+import createChangeOrder from "./write/create-change-order";
+import updateChangeOrder from "./write/update-change-order";
+import manageJobMaterials from "./write/manage-job-materials";
+import linkExpensesToJob from "./write/link-expenses-to-job";
+import sendCustomerReport from "./write/send-customer-report";
+import deleteJob from "./write/delete-job";
+import deleteClient from "./write/delete-client";
 
 /** Read-only tools: run in a read-only, RLS-scoped transaction (or, with `routes`, through GET /api/v1). */
 export const readTools: ToolModule[] = [
@@ -113,6 +130,10 @@ export const readTools: ToolModule[] = [
   getEstimate,
   listExpenses,
   getExpense,
+  listWorkOrders,
+  getWorkOrder,
+  listChangeOrders,
+  searchEverything,
 ];
 
 /** Write tools: call /api/v1 routes only (never SQL), destructiveHint: true. */
@@ -167,6 +188,19 @@ export const writeTools: WriteToolModule[] = [
   updateExpense,
   setExpenseLines,
   deleteExpense,
+  createWorkOrder,
+  updateWorkOrder,
+  completeWorkOrder,
+  splitWorkOrder,
+  deleteWorkOrder,
+  setWorkOrderTaskOutcome,
+  createChangeOrder,
+  updateChangeOrder,
+  manageJobMaterials,
+  linkExpensesToJob,
+  sendCustomerReport,
+  deleteJob,
+  deleteClient,
 ];
 
 /** Push tools: reach owner users only (never a customer); DovetailsOS only. */

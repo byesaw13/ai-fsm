@@ -132,13 +132,13 @@ import { PATCH as PRICE_BOOK_PATCH } from "../../../app/api/v1/price-book/[id]/r
 import { POST as ACTION_ITEMS_POST } from "../../../app/api/v1/action-items/route";
 import { POST as NOTES_POST } from "../../../app/api/v1/properties/[id]/notes/route";
 import { POST as CLIENTS_POST } from "../../../app/api/v1/clients/route";
-import { GET as CLIENT_GET, PATCH as CLIENT_PATCH } from "../../../app/api/v1/clients/[id]/route";
+import { GET as CLIENT_GET, PATCH as CLIENT_PATCH, DELETE as CLIENT_DELETE } from "../../../app/api/v1/clients/[id]/route";
 import { GET as PROPERTIES_GET, POST as PROPERTIES_POST } from "../../../app/api/v1/properties/route";
 import { POST as PROPERTY_CONTACTS_POST } from "../../../app/api/v1/properties/[id]/contacts/route";
 import { PATCH as PROPERTY_CONTACT_PATCH, DELETE as PROPERTY_CONTACT_DELETE } from "../../../app/api/v1/properties/[id]/contacts/[contactId]/route";
 import { PATCH as PROPERTY_PATCH } from "../../../app/api/v1/properties/[id]/route";
 import { POST as JOBS_POST } from "../../../app/api/v1/jobs/route";
-import { PATCH as JOB_PATCH } from "../../../app/api/v1/jobs/[id]/route";
+import { PATCH as JOB_PATCH, DELETE as JOB_DELETE } from "../../../app/api/v1/jobs/[id]/route";
 import { POST as JOB_TRANSITION_POST } from "../../../app/api/v1/jobs/[id]/transition/route";
 import { POST as JOB_ARCHIVE_POST } from "../../../app/api/v1/jobs/[id]/archive/route";
 import { POST as JOB_MERGE_POST } from "../../../app/api/v1/jobs/[id]/merge/route";
@@ -166,6 +166,17 @@ import { POST as PROGRESS_INVOICE_POST } from "../../../app/api/v1/jobs/[id]/pro
 import { GET as EXPENSES_GET, POST as EXPENSES_POST } from "../../../app/api/v1/expenses/route";
 import { GET as EXPENSE_GET, PATCH as EXPENSE_PATCH, DELETE as EXPENSE_DELETE } from "../../../app/api/v1/expenses/[id]/route";
 import { PUT as EXPENSE_LINES_PUT } from "../../../app/api/v1/expenses/[id]/line-items/route";
+import { GET as WORK_ORDERS_GET, POST as WORK_ORDERS_POST } from "../../../app/api/v1/work-orders/route";
+import { GET as WORK_ORDER_GET, PATCH as WORK_ORDER_PATCH, DELETE as WORK_ORDER_DELETE } from "../../../app/api/v1/work-orders/[id]/route";
+import { POST as WORK_ORDER_SPLIT_POST } from "../../../app/api/v1/work-orders/[id]/split/route";
+import { PATCH as WORK_ORDER_OUTCOME_PATCH } from "../../../app/api/v1/work-orders/[id]/task-outcome/route";
+import { GET as CHANGE_ORDERS_GET, POST as CHANGE_ORDERS_POST } from "../../../app/api/v1/change-orders/route";
+import { GET as CHANGE_ORDER_GET, PATCH as CHANGE_ORDER_PATCH } from "../../../app/api/v1/change-orders/[id]/route";
+import { GET as JOB_MATERIALS_GET, POST as JOB_MATERIALS_POST } from "../../../app/api/v1/jobs/[id]/materials/route";
+import { PATCH as JOB_MATERIAL_PATCH, DELETE as JOB_MATERIAL_DELETE } from "../../../app/api/v1/jobs/[id]/materials/[lineId]/route";
+import { POST as JOB_LINK_EXPENSES_POST } from "../../../app/api/v1/jobs/[id]/link-expenses/route";
+import { GET as JOB_LINKABLE_EXPENSES_GET } from "../../../app/api/v1/jobs/[id]/linkable-expenses/route";
+import { POST as JOB_REPORT_POST } from "../../../app/api/v1/jobs/[id]/customer-report/route";
 import { createSession } from "../../auth/session";
 import { INTERNAL_SECRET_HEADER, internalApiSecret } from "../../auth/service-token";
 import createDraftEstimateTool from "../tools/write/create-draft-estimate";
@@ -245,6 +256,26 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ["PUT", /^\/api\/v1\/expenses\/[^/]+\/line-items$/, EXPENSE_LINES_PUT],
   ["POST", /^\/api\/v1\/jobs\/[^/]+\/deposit-invoice$/, DEPOSIT_INVOICE_POST],
   ["POST", /^\/api\/v1\/jobs\/[^/]+\/progress-invoice$/, PROGRESS_INVOICE_POST],
+  ["GET", /^\/api\/v1\/work-orders$/, WORK_ORDERS_GET],
+  ["POST", /^\/api\/v1\/work-orders$/, WORK_ORDERS_POST],
+  ["GET", /^\/api\/v1\/work-orders\/[^/]+$/, WORK_ORDER_GET],
+  ["PATCH", /^\/api\/v1\/work-orders\/[^/]+$/, WORK_ORDER_PATCH],
+  ["DELETE", /^\/api\/v1\/work-orders\/[^/]+$/, WORK_ORDER_DELETE],
+  ["POST", /^\/api\/v1\/work-orders\/[^/]+\/split$/, WORK_ORDER_SPLIT_POST],
+  ["PATCH", /^\/api\/v1\/work-orders\/[^/]+\/task-outcome$/, WORK_ORDER_OUTCOME_PATCH],
+  ["GET", /^\/api\/v1\/change-orders$/, CHANGE_ORDERS_GET],
+  ["POST", /^\/api\/v1\/change-orders$/, CHANGE_ORDERS_POST],
+  ["GET", /^\/api\/v1\/change-orders\/[^/]+$/, CHANGE_ORDER_GET],
+  ["PATCH", /^\/api\/v1\/change-orders\/[^/]+$/, CHANGE_ORDER_PATCH],
+  ["GET", /^\/api\/v1\/jobs\/[^/]+\/materials$/, JOB_MATERIALS_GET],
+  ["POST", /^\/api\/v1\/jobs\/[^/]+\/materials$/, JOB_MATERIALS_POST],
+  ["PATCH", /^\/api\/v1\/jobs\/[^/]+\/materials\/[^/]+$/, JOB_MATERIAL_PATCH],
+  ["DELETE", /^\/api\/v1\/jobs\/[^/]+\/materials\/[^/]+$/, JOB_MATERIAL_DELETE],
+  ["POST", /^\/api\/v1\/jobs\/[^/]+\/link-expenses$/, JOB_LINK_EXPENSES_POST],
+  ["GET", /^\/api\/v1\/jobs\/[^/]+\/linkable-expenses$/, JOB_LINKABLE_EXPENSES_GET],
+  ["POST", /^\/api\/v1\/jobs\/[^/]+\/customer-report$/, JOB_REPORT_POST],
+  ["DELETE", /^\/api\/v1\/jobs\/[^/]+$/, JOB_DELETE],
+  ["DELETE", /^\/api\/v1\/clients\/[^/]+$/, CLIENT_DELETE],
 ];
 
 /** Every loopback request a write tool made (method, path, client header). */
@@ -355,6 +386,10 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
   const realFetch = globalThis.fetch;
   /** Estimates the TASK-270 tests sent through an approved send_estimate (the second raced and was refused). */
   const estimateSends: string[] = [];
+  /** Jobs whose report send_customer_report reached the route for (publish then send, or a raced publish). */
+  const reportSends: string[] = [];
+  /** Work orders the TASK-271 tests made, in order. */
+  const wos: string[] = [];
   const savedEnv = { ...process.env };
 
   const one = async (sql: string, params: unknown[]) => (await admin.query<{ id: string }>(sql, params)).rows[0].id;
@@ -1949,6 +1984,257 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     });
   });
 
+  describe("work orders, change orders and job money (TASK-271)", () => {
+    const clearHourWindow = () =>
+      admin.query("UPDATE approval_requests SET created_at = created_at - interval '2 hours' WHERE account_id = $1", [accountA]);
+    beforeAll(clearHourWindow);
+    afterAll(clearHourWindow);
+    const approve = (approvalId: string) => call("approve_request", { approval_id: approvalId, code: codeFor(approvalId) });
+    const count = async (table: string, id: string) =>
+      (await admin.query(`SELECT count(*)::int AS n FROM ${table} WHERE id = $1`, [id])).rows[0].n as number;
+
+    it("work orders: create, list, get, add checklist without losing done tasks, outcome, split, completion gate", async () => {
+      const made = await call("create_work_order", {
+        client_id: clientA, job_id: jobA, title: "Porch rebuild", scope: "Replace posts and boards",
+        checklist: [{ label: "Set posts" }, { label: "Haul debris", required: false }],
+        materials: [{ description: "PT 4x4", quantity: 4, unit_price_cents: 1500 }],
+        ready: true,
+      });
+      expect(made.isError, JSON.stringify(made.body)).toBe(false);
+      expect(made.body.status).toBe("ready");
+      const wo = made.body.work_order_id as string;
+      wos.push(wo);
+
+      const listed = await call("list_work_orders", { job_id: jobA });
+      const row = listed.body.work_orders.find((w: { id: string }) => w.id === wo);
+      expect(row).toMatchObject({ title: "Porch rebuild", status: "ready", tasks: 2, open_tasks: 2, materials_total: { cents: 6000 } });
+
+      const got = await call("get_work_order", { work_order_id: wo });
+      expect(got.body.tasks.map((t: { label: string }) => t.label)).toEqual(["Set posts", "Haul debris"]);
+      const posts = got.body.tasks[0].id as string;
+      await admin.query("UPDATE work_order_tasks SET completed = true, completed_at = now(), status = 'done' WHERE id = $1", [posts]);
+
+      const upd = await call("update_work_order", { work_order_id: wo, notes: "Gate code 1234", add_checklist: [{ label: "Photos" }] });
+      expect(upd.isError, JSON.stringify(upd.body)).toBe(false);
+      const tasks = (await admin.query(
+        "SELECT id, label, completed FROM work_order_tasks WHERE work_order_id = $1 ORDER BY sort_order", [wo],
+      )).rows;
+      expect(tasks.map((t) => t.label)).toEqual(["Set posts", "Haul debris", "Photos"]);
+      expect(tasks[0]).toMatchObject({ id: posts, completed: true });
+
+      const outcome = await call("set_work_order_task_outcome", { work_order_id: wo, task_id: posts, outcome: "changed" });
+      expect(outcome.isError, JSON.stringify(outcome.body)).toBe(false);
+      expect((await admin.query("SELECT completion_outcome FROM work_order_tasks WHERE id = $1", [posts])).rows[0].completion_outcome).toBe("changed");
+
+      const early = await call("complete_work_order", { work_order_id: wo });
+      expect(early.isError).toBe(true);
+      expect(early.body.error).toMatch(/at least one visit/);
+
+      const split = await call("split_work_order", { work_order_id: wo, title: "Porch phase 2" });
+      expect(split.isError, JSON.stringify(split.body)).toBe(false);
+      expect(split.body).toMatchObject({ title: "Porch phase 2", status: "ready" });
+      wos.push(split.body.work_order_id);
+
+      expectAttributed(await auditRows("work_order", wo));
+      expectAttributed(await auditRows("work_order", split.body.work_order_id));
+    });
+
+    it("delete_work_order: refused before filing while in use; deletes a cancelled one after approval; a stale request is refused", async () => {
+      const busy = await call("delete_work_order", { work_order_id: wos[0] });
+      expect(busy.isError).toBe(true);
+      expect(busy.body.error).toMatch(/Only draft or cancelled/);
+
+      const cancel = await call("update_work_order", { work_order_id: wos[1], status: "cancelled" });
+      expect(cancel.body.changed).toEqual([{ field: "status", from: "ready", to: "cancelled" }]);
+      const req = await call("delete_work_order", { work_order_id: wos[1] });
+      expect(req.isError, JSON.stringify(req.body)).toBe(false);
+      const out = await approve(req.body.approval_id);
+      expect(out.body.approval, JSON.stringify(out.body)).toMatchObject({ status: "approved" });
+      expect(await count("work_orders", wos[1])).toBe(0);
+      expectAttributed((await auditRows("work_order", wos[1])).filter((a) => a.action === "delete"));
+
+      const loose = await call("create_work_order", { client_id: clientA, title: "Maybe gutters", ready: true });
+      expect(loose.body).toMatchObject({ status: "draft", note: expect.stringMatching(/without a job/) });
+      const req2 = await call("delete_work_order", { work_order_id: loose.body.work_order_id });
+      await admin.query("UPDATE work_orders SET updated_at = now() + interval '1 second' WHERE id = $1", [loose.body.work_order_id]);
+      const refused = await approve(req2.body.approval_id);
+      expect(refused.isError).toBe(true);
+      expect(refused.body.error).toBe("It changed since the request; ask again");
+      expect(await count("work_orders", loose.body.work_order_id)).toBe(1);
+    });
+
+    it("change orders: created on an approved estimate, edited, approved; refused when not approved or no longer a draft", async () => {
+      const est = await one(
+        "INSERT INTO estimates (account_id, client_id, job_id, status, created_by) VALUES ($1, $2, $3, 'approved', $4) RETURNING id",
+        [accountA, clientA, jobA, ownerA],
+      );
+      const made = await call("create_change_order", {
+        estimate_id: est, title: "Extra step", description: "Customer asked for a second step",
+        line_items: [{ description: "Step", quantity: 2, unit_price_cents: 5000 }],
+      });
+      expect(made.isError, JSON.stringify(made.body)).toBe(false);
+      expect(made.body).toMatchObject({ status: "draft", total: { cents: 10000 } });
+      const co = made.body.change_order_id as string;
+
+      const listed = await call("list_change_orders", { job_id: jobA });
+      const row = listed.body.change_orders.find((c: { id: string }) => c.id === co);
+      expect(row).toMatchObject({ estimate_id: est, total: { cents: 10000 }, line_items: [{ description: "Step", quantity: 2 }] });
+
+      const upd = await call("update_change_order", {
+        change_order_id: co, line_items: [{ description: "Step", quantity: 3, unit_price_cents: 5000 }], status: "approved",
+      });
+      expect(upd.isError, JSON.stringify(upd.body)).toBe(false);
+      expect(upd.body.status).toBe("approved");
+      const saved = (await admin.query("SELECT status, total_cents FROM change_orders WHERE id = $1", [co])).rows[0];
+      expect(saved).toEqual({ status: "approved", total_cents: 15000 });
+
+      const taxed = await call("create_change_order", {
+        estimate_id: est, title: "Taxed extra", line_items: [{ description: "Rail", quantity: 1, unit_price_cents: 20000 }],
+      });
+      const retax = await call("update_change_order", { change_order_id: taxed.body.change_order_id, tax_rate: 10 });
+      expect(retax.isError, JSON.stringify(retax.body)).toBe(false);
+      expect((await admin.query("SELECT tax_cents, total_cents FROM change_orders WHERE id = $1", [taxed.body.change_order_id])).rows[0])
+        .toEqual({ tax_cents: 2000, total_cents: 22000 });
+
+      const late = await call("update_change_order", { change_order_id: co, title: "Too late" });
+      expect(late.isError).toBe(true);
+      expect(late.body.error).toMatch(/Only a draft/);
+
+      const draftEst = await one("INSERT INTO estimates (account_id, client_id, status, created_by) VALUES ($1, $2, 'draft', $3) RETURNING id", [accountA, clientA, ownerA]);
+      const refused = await call("create_change_order", { estimate_id: draftEst, title: "No", line_items: [{ description: "x", quantity: 1, unit_price_cents: 100 }] });
+      expect(refused.isError).toBe(true);
+      expect(refused.body.error).toMatch(/approved estimates/);
+      expectAttributed(await auditRows("change_order", co));
+    });
+
+    it("manage_job_materials adds, updates, lists and removes buy-list lines; link_expenses_to_job lists then links", async () => {
+      const added = await call("manage_job_materials", { job_id: jobA, action: "add", name: "Deck screws", quantity: 2, unit_label: "boxes", supplier: "Home Depot" });
+      expect(added.isError, JSON.stringify(added.body)).toBe(false);
+      const line = added.body.added.id as string;
+      const upd = await call("manage_job_materials", { job_id: jobA, action: "update", line_id: line, status: "purchased" });
+      expect(upd.isError, JSON.stringify(upd.body)).toBe(false);
+      const listed = await call("manage_job_materials", { job_id: jobA, action: "list" });
+      expect(listed.body.lines.find((l: { id: string }) => l.id === line)).toMatchObject({ name: "Deck screws", status: "purchased", supplier: "Home Depot" });
+      const removed = await call("manage_job_materials", { job_id: jobA, action: "remove", line_id: line });
+      expect(removed.isError, JSON.stringify(removed.body)).toBe(false);
+      expect(await count("job_material_lines", line)).toBe(0);
+
+      const exp = await one(
+        "INSERT INTO expenses (account_id, client_id, vendor_name, category, amount_cents, expense_date, created_by) VALUES ($1, $2, 'Lumber Co', 'materials', 4200, CURRENT_DATE, $3) RETURNING id",
+        [accountA, clientA, ownerA],
+      );
+      const linkable = await call("link_expenses_to_job", { job_id: jobA });
+      expect(linkable.body.linkable.map((e: { id: string }) => e.id)).toContain(exp);
+      const linked = await call("link_expenses_to_job", { job_id: jobA, expense_ids: [exp] });
+      expect(linked.isError, JSON.stringify(linked.body)).toBe(false);
+      expect((await admin.query("SELECT job_id FROM expenses WHERE id = $1", [exp])).rows[0].job_id).toBe(jobA);
+    });
+
+    it("delete_job and delete_client: refused before filing when records hang off them; empty ones deleted after approval", async () => {
+      const inUse = await call("delete_job", { job_id: jobA });
+      expect(inUse.isError).toBe(true);
+      const blank = await one("INSERT INTO jobs (account_id, client_id, title, created_by) VALUES ($1, $2, 'Oops job', $3) RETURNING id", [accountA, clientA, ownerA]);
+      const req = await call("delete_job", { job_id: blank });
+      expect(req.isError, JSON.stringify(req.body)).toBe(false);
+      expect((await approve(req.body.approval_id)).body.approval).toMatchObject({ status: "approved" });
+      expect(await count("jobs", blank)).toBe(0);
+      expectAttributed((await auditRows("job", blank)).filter((a) => a.action === "delete"));
+
+      const busy = await call("delete_client", { client_id: clientA });
+      expect(busy.isError).toBe(true);
+      expect(busy.body.error).toMatch(/still has .*job/);
+      const dup = await one("INSERT INTO clients (account_id, name, phone) VALUES ($1, 'Dup Dan', '555-0100') RETURNING id", [accountA]);
+      const req2 = await call("delete_client", { client_id: dup });
+      expect(req2.isError, JSON.stringify(req2.body)).toBe(false);
+      // A job filed against the customer after the tap makes it a different request.
+      const late = await one("INSERT INTO jobs (account_id, client_id, title, created_by) VALUES ($1, $2, 'Late job', $3) RETURNING id", [accountA, dup, ownerA]);
+      const refused = await approve(req2.body.approval_id);
+      expect(refused.isError).toBe(true);
+      expect(refused.body.error).toBe("It changed since the request; ask again");
+      await admin.query("DELETE FROM jobs WHERE id = $1", [late]);
+      const req3 = await call("delete_client", { client_id: dup });
+      expect((await approve(req3.body.approval_id)).body.approval).toMatchObject({ status: "approved" });
+      expect(await count("clients", dup)).toBe(0);
+    });
+
+    it("send_customer_report: refused before the invoice goes out; after the code it publishes and emails; a changed recipient is refused", async () => {
+      const rae = await one("INSERT INTO clients (account_id, name, email) VALUES ($1, 'Rae Report', 'rae@a.example.test') RETURNING id", [accountA]);
+      const job = await one("INSERT INTO jobs (account_id, client_id, title, status, created_by) VALUES ($1, $2, 'Porch boards', 'completed', $3) RETURNING id", [accountA, rae, ownerA]);
+      const early = await call("send_customer_report", { job_id: job, channel: "email" });
+      expect(early.isError).toBe(true);
+      expect(early.body.error).toMatch(/Send the invoice first/);
+      await admin.query(
+        "INSERT INTO invoices (account_id, client_id, job_id, invoice_number, created_by, invoice_kind, status, work_summary) VALUES ($1, $2, $3, $4, $5, 'standard', 'sent', 'Replaced rotten porch boards')",
+        [accountA, rae, job, `INV-R-${randomUUID().slice(0, 6)}`, ownerA],
+      );
+      const noText = await call("send_customer_report", { job_id: job, channel: "sms" });
+      expect(noText.isError).toBe(true);
+      expect(noText.body.error).toMatch(/hasn't agreed to texts/);
+
+      const req = await call("send_customer_report", { job_id: job, channel: "email" });
+      expect(req.isError, JSON.stringify(req.body)).toBe(false);
+      const filed = (await admin.query("SELECT summary_title AS title, summary_body AS body FROM approval_requests WHERE id = $1", [req.body.approval_id])).rows[0];
+      expect(filed.title).toBe("Send job report: Porch boards");
+      expect(filed.body).toMatch(/^To Rae Report \(rae@a\.example\.test\) by email · 0 photos · publishes the report page · "Replaced rotten porch boards"$/);
+      expect(delivery.emails.map((m) => m.to)).not.toContain("rae@a.example.test");
+      reportSends.push(job);
+      const out = await approve(req.body.approval_id);
+      expect(out.body.approval, JSON.stringify(out.body)).toMatchObject({ status: "approved" });
+      expect(delivery.emails.map((m) => m.to)).toContain("rae@a.example.test");
+      expect((await admin.query("SELECT status, summary FROM portal_job_updates WHERE job_id = $1", [job])).rows[0])
+        .toEqual({ status: "published", summary: "Replaced rotten porch boards" });
+
+      const rio = await one("INSERT INTO clients (account_id, name, email) VALUES ($1, 'Rio Race', 'rio@a.example.test') RETURNING id", [accountA]);
+      const job2 = await one("INSERT INTO jobs (account_id, client_id, title, status, created_by) VALUES ($1, $2, 'Gutters', 'completed', $3) RETURNING id", [accountA, rio, ownerA]);
+      await admin.query(
+        "INSERT INTO invoices (account_id, client_id, job_id, invoice_number, created_by, invoice_kind, status) VALUES ($1, $2, $3, $4, $5, 'standard', 'sent')",
+        [accountA, rio, job2, `INV-R-${randomUUID().slice(0, 6)}`, ownerA],
+      );
+      const req2 = await call("send_customer_report", { job_id: job2, channel: "email", summary: "Cleaned and re-pitched the gutters" });
+      expect(req2.isError, JSON.stringify(req2.body)).toBe(false);
+      reportSends.push(job2);
+      const emailsBefore = delivery.emails.length;
+      Object.assign(beforeRoute, {
+        path: new RegExp(`^/api/v1/jobs/${job2}/customer-report$`),
+        fn: async () => {
+          await admin.query("UPDATE clients SET email = 'rio@b.example.test' WHERE id = $1", [rio]);
+        },
+      });
+      const raced = await approve(req2.body.approval_id);
+      expect(raced.body.approval).toMatchObject({ status: "failed", error: "It changed since the request; ask again" });
+      expect(delivery.emails.length).toBe(emailsBefore);
+      expect((await admin.query("SELECT count(*)::int AS n FROM portal_job_updates WHERE job_id = $1", [job2])).rows[0].n).toBe(0);
+    });
+
+    it("send_customer_report with the default text: a job title edited after the tap is refused, nothing sent", async () => {
+      const kai = await one("INSERT INTO clients (account_id, name, email) VALUES ($1, 'Kai Default', 'kai@a.example.test') RETURNING id", [accountA]);
+      const job = await one("INSERT INTO jobs (account_id, client_id, title, status, created_by) VALUES ($1, $2, 'Shed door', 'completed', $3) RETURNING id", [accountA, kai, ownerA]);
+      await admin.query(
+        "INSERT INTO invoices (account_id, client_id, job_id, invoice_number, created_by, invoice_kind, status, work_summary) VALUES ($1, $2, $3, $4, $5, 'standard', 'sent', 'Rehung the shed door') RETURNING id",
+        [accountA, kai, job, `INV-R-${randomUUID().slice(0, 6)}`, ownerA],
+      );
+      const req = await call("send_customer_report", { job_id: job, channel: "email" });
+      expect(req.isError, JSON.stringify(req.body)).toBe(false);
+      await admin.query("UPDATE jobs SET title = 'Shed door and frame' WHERE id = $1", [job]);
+      const emailsBefore = delivery.emails.length;
+      const out = await approve(req.body.approval_id);
+      expect(out.isError).toBe(true);
+      expect(out.body.error).toBe("It changed since the request; ask again");
+      expect(delivery.emails.length).toBe(emailsBefore);
+      expect((await admin.query("SELECT count(*)::int AS n FROM portal_job_updates WHERE job_id = $1", [job])).rows[0].n).toBe(0);
+    });
+
+    it("search_everything finds a customer by phone digits and a work order by title", async () => {
+      await admin.query("UPDATE clients SET phone = '(603) 555-0142' WHERE id = $1", [clientA]);
+      const byPhone = await call("search_everything", { query: "555-0142" });
+      expect(byPhone.body.hits).toContainEqual(expect.objectContaining({ kind: "customer", id: clientA }));
+      const byTitle = await call("search_everything", { query: "porch reb", kinds: ["work_order"] });
+      expect(byTitle.isError, JSON.stringify(byTitle.body)).toBe(false);
+      expect(byTitle.body.hits.map((h: { id: string }) => h.id)).toContain(wos[0]);
+      expect(byTitle.body.hits.every((h: { kind: string }) => h.kind === "work_order")).toBe(true);
+    });
+  });
+
   describe("expense tools", () => {
     const ex: Record<string, string> = {};
 
@@ -2061,13 +2347,14 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     });
   });
 
-  it("every loopback call carried the caller's client name; the only sends were approved invoices and estimates", () => {
+  it("every loopback call carried the caller's client name; the only sends were approved invoices, estimates and job reports", () => {
     expect(internalCalls.length).toBeGreaterThan(8);
-    const sends = internalCalls.filter((c) => /send|sms|email|portal|outbox/.test(c.path));
+    const sends = internalCalls.filter((c) => /send|sms|email|portal|outbox|customer-report/.test(c.path));
     // inv.raced reached the route after approval and was refused there (409, nothing sent).
     expect(sends.map((c) => c.path)).toEqual([
       `/api/v1/invoices/${inv.sent}/send`, `/api/v1/invoices/${inv.raced}/send`, `/api/v1/invoices/${inv.logged}/send`,
       ...estimateSends.map((id) => `/api/v1/estimates/${id}/send`),
+      ...reportSends.map((id) => `/api/v1/jobs/${id}/customer-report`),
     ]);
     expect(estimateSends).toHaveLength(2);
     for (const c of internalCalls) {

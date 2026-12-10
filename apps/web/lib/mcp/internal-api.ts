@@ -23,7 +23,7 @@ import { EXPECTED_REVISION_HEADER, encodeExpectedRevision } from "../approvals/r
  */
 
 /** Paths a write tool must never call: anything that reaches a customer. */
-export const CUSTOMER_SEND_PATH = /send|sms|email|portal|outbox/i;
+export const CUSTOMER_SEND_PATH = /send|sms|email|portal|outbox|customer-report/i;
 
 export type InternalMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -107,6 +107,8 @@ export async function callInternalApi(
   const res = await fetch(`${internalApiBase()}${path}`, init);
   const json: unknown = await res.json().catch(() => undefined);
   if (res.ok) {
+    // 204 No Content (a few delete routes) is the one success with no body.
+    if (res.status === 204) return { status: 204, json: null };
     if (json === undefined || json === null) throw new Error(`${method} ${path} returned ${res.status} without JSON`);
     return { status: res.status, json };
   }

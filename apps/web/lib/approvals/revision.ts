@@ -155,3 +155,31 @@ export async function enforceRevision(
   const actual = await read();
   if (actual !== undefined) assertRevision(expected, actual);
 }
+
+/** Work orders (delete): updated_at, status and visit count, so a field day booked after the request counts as a change. */
+export async function workOrderRevision(db: Querier, accountId: string, id: string, mode?: RowLock) {
+  const { rows } = await db.query(
+    `SELECT concat_ws('|', to_json(w.updated_at) #>> '{}', w.status,
+              (SELECT count(*) FROM visits v WHERE v.work_order_id = w.id)) AS revision
+       FROM work_orders w WHERE w.id = $1 AND w.account_id = $2${mode ? ` FOR ${mode.toUpperCase()} OF w` : ""}`,
+    [id, accountId],
+  );
+  return rows[0] ? (rows[0].revision as string) : undefined;
+}
+
+/** Customers (delete): updated_at and how many records still point at them. */
+export async function clientRevision(db: Querier, accountId: string, id: string, mode?: RowLock) {
+  const { rows } = await db.query(
+    `SELECT concat_ws('|', to_json(c.updated_at) #>> '{}', c.name,
+              (SELECT count(*) FROM jobs WHERE client_id = c.id),
+              (SELECT count(*) FROM estimates WHERE client_id = c.id),
+              (SELECT count(*) FROM invoices WHERE client_id = c.id),
+              (SELECT count(*) FROM properties WHERE client_id = c.id),
+              (SELECT count(*) FROM property_contacts WHERE client_id = c.id),
+              (SELECT count(*) FROM work_orders WHERE client_id = c.id),
+              (SELECT count(*) FROM communications_log WHERE client_id = c.id)) AS revision
+       FROM clients c WHERE c.id = $1 AND c.account_id = $2${mode ? ` FOR ${mode.toUpperCase()} OF c` : ""}`,
+    [id, accountId],
+  );
+  return rows[0] ? (rows[0].revision as string) : undefined;
+}

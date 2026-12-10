@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { withAuth, withRole } from "@/lib/auth/middleware";
 import { appendAuditLog } from "@/lib/db/audit";
-import { getPool, queryOne } from "@/lib/db";
+import { getPool, queryForSession } from "@/lib/db";
+import type { PoolClient } from "pg";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -32,10 +33,20 @@ const actionSchema = z.object({
   action: z.enum(["send", "approve", "decline"]),
 });
 
+async function begin(client: PoolClient, session: { userId: string; accountId: string; role: string; client?: string }) {
+  await client.query("BEGIN");
+  await client.query(
+    `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true),
+            set_config('app.current_role', $3, true), set_config('app.client', $4, true)`,
+    [session.userId, session.accountId, session.role, session.client ?? ""],
+  );
+}
+
+const UUID = /^[0-9a-f-]{36}$/i;
+
 export const PATCH = withRole(["owner", "admin"], async (request, session) => {
-  const { searchParams } = new URL(request.url);
-  const id = searchParams.get("id");
-  if (!id) {
+  const id = new URL(request.url).pathname.split("/").pop();
+  if (!id || !UUID.test(id)) {
     return NextResponse.json({ error: { message: "Missing change order id", traceId: session.traceId } }, { status: 400 });
   }
 
@@ -65,12 +76,12 @@ export const PATCH = withRole(["owner", "admin"], async (request, session) => {
   const client = await pool.connect();
 
   try {
-    await client.query("BEGIN");
+    await begin(client, session);
 
-    const existing = await queryOne<{ id: string; status: string; subtotal_cents: number; tax_cents: number }>(
-      `SELECT id, status, subtotal_cents, tax_cents FROM change_orders WHERE id = $1 AND account_id = $2`,
+    const existing = (await client.query<{ id: string; status: string; subtotal_cents: number; tax_cents: number }>(
+      `SELECT id, status, subtotal_cents, tax_cents FROM change_orders WHERE id = $1 AND account_id = $2 FOR UPDATE`,
       [id, session.accountId]
-    );
+    )).rows[0];
 
     if (!existing) {
       await client.query("ROLLBACK");
@@ -126,7 +137,14 @@ export const PATCH = withRole(["owner", "admin"], async (request, session) => {
       }
     }
 
-    // Push WHERE params after all SET params so indices don't collide
+    // A tax change without new lines re-taxes the current subtotal.
+    if (!data.line_items && data.tax_rate !== undefined) {
+      const taxCents = Math.round((existing.subtotal_cents * data.tax_rate) / 100);
+      updates.push(`tax_cents = $${idx++}`, `total_cents = $${idx++}`);
+      params.push(taxCents, existing.subtotal_cents + taxCents);
+    }
+
+        // Push WHERE params after all SET params so indices don't collide
     const whereIdx = idx;
     params.push(id, session.accountId);
 
@@ -161,17 +179,17 @@ export const PATCH = withRole(["owner", "admin"], async (request, session) => {
   }
 });
 
-async function handleAction(id: string, action: string, session: { accountId: string; userId: string; traceId: string }) {
+async function handleAction(id: string, action: string, session: { accountId: string; userId: string; role: string; client?: string; traceId: string }) {
   const pool = getPool();
   const client = await pool.connect();
 
   try {
-    await client.query("BEGIN");
+    await begin(client, session);
 
-    const existing = await queryOne<{ id: string; status: string; estimate_id: string; total_cents: number }>(
-      `SELECT id, status, estimate_id, total_cents FROM change_orders WHERE id = $1 AND account_id = $2`,
+    const existing = (await client.query<{ id: string; status: string; estimate_id: string; total_cents: number }>(
+      `SELECT id, status, estimate_id, total_cents FROM change_orders WHERE id = $1 AND account_id = $2 FOR UPDATE`,
       [id, session.accountId]
-    );
+    )).rows[0];
 
     if (!existing) {
       await client.query("ROLLBACK");
@@ -233,12 +251,12 @@ export const GET = withAuth(async (request, session) => {
   const url = new URL(request.url);
   const id = url.pathname.split("/").pop();
 
-  if (!id) {
+  if (!id || !UUID.test(id)) {
     return NextResponse.json({ error: { message: "Missing change order id", traceId: session.traceId } }, { status: 400 });
   }
 
   try {
-    const co = await queryOne<{
+    const co = (await queryForSession<{
       id: string;
       estimate_id: string;
       title: string;
@@ -254,6 +272,7 @@ export const GET = withAuth(async (request, session) => {
       declined_at: string | null;
       created_at: string;
     }>(
+      session,
       `SELECT co.id, co.estimate_id, co.title, co.description, co.status,
               co.subtotal_cents, co.tax_cents, co.total_cents, co.notes,
               u.full_name as created_by_name,
@@ -264,13 +283,14 @@ export const GET = withAuth(async (request, session) => {
        LEFT JOIN users u2 ON u2.id = co.approved_by
        WHERE co.id = $1 AND co.account_id = $2`,
       [id, session.accountId]
-    );
+    ))[0];
 
     if (!co) {
       return NextResponse.json({ error: { message: "Change order not found", traceId: session.traceId } }, { status: 404 });
     }
 
-    const { rows: items } = await getPool().query(
+    const items = await queryForSession(
+      session,
       `SELECT id, description, quantity, unit_price_cents, total_cents, sort_order
        FROM change_order_line_items
        WHERE change_order_id = $1
