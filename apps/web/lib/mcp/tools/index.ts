@@ -97,6 +97,8 @@ import linkExpensesToJob from "./write/link-expenses-to-job";
 import sendCustomerReport from "./write/send-customer-report";
 import deleteJob from "./write/delete-job";
 import deleteClient from "./write/delete-client";
+import getVehicleHistory from "./get-vehicle-history";
+import reassignVisit from "./write/reassign-visit";
 
 /** Read-only tools: run in a read-only, RLS-scoped transaction (or, with `routes`, through GET /api/v1). */
 export const readTools: ToolModule[] = [
@@ -134,6 +136,7 @@ export const readTools: ToolModule[] = [
   getWorkOrder,
   listChangeOrders,
   searchEverything,
+  getVehicleHistory,
 ];
 
 /** Write tools: call /api/v1 routes only (never SQL), destructiveHint: true. */
@@ -201,6 +204,7 @@ export const writeTools: WriteToolModule[] = [
   sendCustomerReport,
   deleteJob,
   deleteClient,
+  reassignVisit,
 ];
 
 /** Push tools: reach owner users only (never a customer); DovetailsOS only. */

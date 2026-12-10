@@ -177,6 +177,7 @@ import { PATCH as JOB_MATERIAL_PATCH, DELETE as JOB_MATERIAL_DELETE } from "../.
 import { POST as JOB_LINK_EXPENSES_POST } from "../../../app/api/v1/jobs/[id]/link-expenses/route";
 import { GET as JOB_LINKABLE_EXPENSES_GET } from "../../../app/api/v1/jobs/[id]/linkable-expenses/route";
 import { POST as JOB_REPORT_POST } from "../../../app/api/v1/jobs/[id]/customer-report/route";
+import { POST as VISIT_REASSIGN_POST } from "../../../app/api/v1/visits/[id]/reassign/route";
 import { createSession } from "../../auth/session";
 import { INTERNAL_SECRET_HEADER, internalApiSecret } from "../../auth/service-token";
 import createDraftEstimateTool from "../tools/write/create-draft-estimate";
@@ -276,6 +277,7 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ["POST", /^\/api\/v1\/jobs\/[^/]+\/customer-report$/, JOB_REPORT_POST],
   ["DELETE", /^\/api\/v1\/jobs\/[^/]+$/, JOB_DELETE],
   ["DELETE", /^\/api\/v1\/clients\/[^/]+$/, CLIENT_DELETE],
+  ["POST", /^\/api\/v1\/visits\/[^/]+\/reassign$/, VISIT_REASSIGN_POST],
 ];
 
 /** Every loopback request a write tool made (method, path, client header). */
@@ -2232,6 +2234,122 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       expect(byTitle.isError, JSON.stringify(byTitle.body)).toBe(false);
       expect(byTitle.body.hits.map((h: { id: string }) => h.id)).toContain(wos[0]);
       expect(byTitle.body.hits.every((h: { kind: string }) => h.kind === "work_order")).toBe(true);
+    });
+  });
+
+  describe("vehicle history and visit corrections (TASK-272)", () => {
+    const fx: Record<string, string> = {};
+    beforeAll(async () => {
+      fx.client = await one("INSERT INTO clients (account_id, name) VALUES ($1, 'Vic Van') RETURNING id", [accountA]);
+      fx.prop = await one(
+        "INSERT INTO properties (account_id, client_id, address, latitude, longitude) VALUES ($1, $2, '12 Elm St', 42.8, -71.3) RETURNING id",
+        [accountA, fx.client],
+      );
+      fx.irving = await one("INSERT INTO properties (account_id, client_id, address) VALUES ($1, $2, '49 Irving') RETURNING id", [accountA, fx.client]);
+      fx.jobOld = await one("INSERT INTO jobs (account_id, client_id, property_id, title, created_by) VALUES ($1, $2, $3, 'Elm duplicate', $4) RETURNING id", [accountA, fx.client, fx.prop, ownerA]);
+      fx.jobNew = await one("INSERT INTO jobs (account_id, client_id, property_id, title, created_by) VALUES ($1, $2, $3, 'Elm railings', $4) RETURNING id", [accountA, fx.client, fx.prop, ownerA]);
+      fx.wo = await one("INSERT INTO work_orders (account_id, client_id, job_id, title, status, created_by) VALUES ($1, $2, $3, 'Elm plan', 'ready', $4) RETURNING id", [accountA, fx.client, fx.jobOld, ownerA]);
+      fx.woNew = await one("INSERT INTO work_orders (account_id, client_id, job_id, title, status, created_by) VALUES ($1, $2, $3, 'Railings plan', 'ready', $4) RETURNING id", [accountA, fx.client, fx.jobNew, ownerA]);
+      // Recorded wrong: no arrival, departure at 3 pm ET (the closeout tap), on the duplicate job.
+      fx.visit = await one(
+        `INSERT INTO visits (account_id, job_id, work_order_id, assigned_user_id, visit_type, status, scheduled_start, scheduled_end, completed_at)
+         VALUES ($1, $2, $3, $4, 'standard', 'completed', '2026-11-20T14:00:00Z', '2026-11-20T17:00:00Z', '2026-11-20T20:00:00Z') RETURNING id`,
+        [accountA, fx.jobOld, fx.wo, ownerA],
+      );
+      fx.invoice = await one(
+        "INSERT INTO invoices (account_id, client_id, job_id, source_visit_id, invoice_number, created_by, invoice_kind, status) VALUES ($1, $2, $3, $4, $5, $6, 'standard', 'draft') RETURNING id",
+        [accountA, fx.client, fx.jobOld, fx.visit, `INV-V-${randomUUID().slice(0, 6)}`, ownerA],
+      );
+      fx.entry = await one(
+        `INSERT INTO activity_entries (account_id, activity_type, category, started_at, ended_at, entity_type, entity_id, labor_bucket)
+         VALUES ($1, 'job_work', 'revenue', '2026-11-20T13:15:00Z', '2026-11-20T16:30:00Z', 'visit', $2, 'billable') RETURNING id`,
+        [accountA, fx.visit],
+      );
+      await admin.query(
+        `INSERT INTO location_segments (account_id, segment_date, kind, started_at, ended_at, place_label, zone, latitude, longitude, distance_meters, is_likely_noise)
+         VALUES ($1, '2026-11-20', 'drive', '2026-11-20T12:40:00Z', '2026-11-20T13:08:00Z', NULL, NULL, NULL, NULL, 19312, false),
+                ($1, '2026-11-20', 'stop', '2026-11-20T13:10:00Z', '2026-11-20T16:40:00Z', '12 Elm St', NULL, 42.80002, -71.30001, NULL, false),
+                ($1, '2026-11-20', 'stop', '2026-11-20T17:00:00Z', '2026-11-20T18:00:00Z', 'Home', 'home', 42.9, -71.4, NULL, false),
+                ($1, '2026-11-20', 'stop', '2026-11-20T19:00:00Z', '2026-11-20T19:02:00Z', '12 Elm St', NULL, 42.8, -71.3, NULL, true),
+                ($1, '2026-11-20', 'stop', '2026-11-20T20:10:00Z', '2026-11-20T21:00:00Z', '49 Irving St, Derry, NH 03038, USA', NULL, 42.88, -71.32, NULL, false)`,
+        [accountA],
+      );
+    });
+
+    it("get_vehicle_history finds the van's stop at the visit's property and suggests the real arrival and departure", async () => {
+      const out = await call("get_vehicle_history", { visit_id: fx.visit });
+      expect(out.isError, JSON.stringify(out.body)).toBe(false);
+      expect(out.body.from).toBe("2026-11-20");
+      expect(out.body.hidden_private_segments).toBe(1);
+      expect(out.body.timeline.map((t: { kind: string }) => t.kind)).toEqual(["drive", "stop", "stop"]);
+      // No coordinates on file for 49 Irving: matched by house number and street.
+      expect(out.body.timeline[2].near).toMatchObject({ property_id: fx.irving, matched_by: "address" });
+      expect(out.body.timeline[0]).toMatchObject({ miles: 12, minutes: 28 });
+      expect(out.body.timeline[1].near).toMatchObject({ property_id: fx.prop, client_name: "Vic Van", matched_by: "location", inside_geofence: true });
+      expect(out.body.visit).toMatchObject({ recorded_arrived_at: null, recorded_departed_at: "2026-11-20T20:00:00.000Z" });
+      expect(out.body.suggestion).toMatchObject({ found: true, arrived_at: "2026-11-20T13:10:00.000Z", departed_at: "2026-11-20T16:40:00.000Z", stops: 1 });
+      expect(out.body.visits.map((v: { visit_id: string }) => v.visit_id)).toContain(fx.visit);
+      const noisy = await call("get_vehicle_history", { date: "2026-11-20", include_noise: true, include_drives: false });
+      expect(noisy.body.timeline.map((t: { kind: string }) => t.kind)).toEqual(["stop", "stop", "stop"]);
+    });
+
+    it("reassign_visit records the actual times and moves the visit to the right job; invoices, payments' source and time entries are untouched", async () => {
+      const entryBefore = (await admin.query("SELECT entity_type, entity_id, started_at, ended_at FROM activity_entries WHERE id = $1", [fx.entry])).rows[0];
+      const out = await call("reassign_visit", {
+        visit_id: fx.visit, job_id: fx.jobNew,
+        arrived_at: "2026-11-20T08:10:00-05:00", departed_at: "2026-11-20T11:40:00-05:00",
+        reason: "Van stop 8:10-11:40 at 12 Elm St; visit was filed on the duplicate job",
+      });
+      expect(out.isError, JSON.stringify(out.body)).toBe(false);
+      expect(out.body.changes).toEqual({
+        job_id: { from: fx.jobOld, to: fx.jobNew },
+        work_order_id: { from: fx.wo, to: fx.woNew },
+        arrived_at: { from: null, to: "2026-11-20T13:10:00.000Z" },
+        departed_at: { from: "2026-11-20T20:00:00.000Z", to: "2026-11-20T16:40:00.000Z" },
+      });
+      expect(out.body.left_unchanged).toMatchObject({ invoices: 1, invoices_other_job: 1, time_entries: 1 });
+      expect(out.body.notes.join(" ")).toMatch(/invoice\(s\) made from this visit stay on their own job/);
+
+      const v = (await admin.query("SELECT job_id, work_order_id, status, arrived_at, completed_at FROM visits WHERE id = $1", [fx.visit])).rows[0];
+      expect(v).toMatchObject({ job_id: fx.jobNew, work_order_id: fx.woNew, status: "completed" });
+      expect(v.arrived_at.toISOString()).toBe("2026-11-20T13:10:00.000Z");
+      expect(v.completed_at.toISOString()).toBe("2026-11-20T16:40:00.000Z");
+      const inv = (await admin.query("SELECT job_id, source_visit_id FROM invoices WHERE id = $1", [fx.invoice])).rows[0];
+      expect(inv).toEqual({ job_id: fx.jobOld, source_visit_id: fx.visit });
+      expect((await admin.query("SELECT entity_type, entity_id, started_at, ended_at FROM activity_entries WHERE id = $1", [fx.entry])).rows[0]).toEqual(entryBefore);
+
+      const audit = (await auditRows("visit", fx.visit)).filter((r) => r.new_value?.action === "reassign");
+      expectAttributed(audit);
+      expect(audit[0].new_value.reason).toMatch(/duplicate job/);
+
+      const again = await call("reassign_visit", { visit_id: fx.visit, job_id: fx.jobNew, reason: "same again" });
+      expect(again.body).toMatchObject({ changes: {}, note: expect.stringMatching(/nothing changed/) });
+    });
+
+    it("reassign_visit refuses impossible corrections and changes nothing", async () => {
+      const scheduled = await one(
+        `INSERT INTO visits (account_id, job_id, visit_type, status, scheduled_start, scheduled_end)
+         VALUES ($1, $2, 'sales_walkthrough', 'scheduled', now() + interval '1 day', now() + interval '1 day 2 hours') RETURNING id`,
+        [accountA, fx.jobNew],
+      );
+      const noWo = await one("INSERT INTO jobs (account_id, client_id, title, created_by) VALUES ($1, $2, 'No plan yet', $3) RETURNING id", [accountA, fx.client, ownerA]);
+      const cases: Array<[Record<string, unknown>, RegExp]> = [
+        [{ visit_id: fx.visit, arrived_at: "2026-11-20T12:00:00-05:00", departed_at: "2026-11-20T11:00:00-05:00" }, /Arrival must be before departure/],
+        [{ visit_id: fx.visit, departed_at: "2099-01-01T00:00:00Z" }, /can't be in the future/],
+        [{ visit_id: scheduled, arrived_at: "2026-11-20T08:00:00-05:00" }, /only a visit that was on site/],
+        [{ visit_id: fx.visit, work_order_id: fx.wo }, /different job/],
+        [{ visit_id: fx.visit, job_id: randomUUID() }, /Job not found/],
+        [{ visit_id: fx.visit, job_id: noWo }, /has no work order/],
+        [{ visit_id: fx.visit, work_order_id: null }, /must stay on a work order/],
+        [{ visit_id: scheduled, work_order_id: fx.woNew }, /has no work order/],
+      ];
+      const before = (await admin.query("SELECT job_id, work_order_id, arrived_at, completed_at FROM visits WHERE id = $1", [fx.visit])).rows[0];
+      for (const [args, message] of cases) {
+        const out = await call("reassign_visit", { ...args, reason: "test refusal" });
+        expect(out.isError, JSON.stringify(args)).toBe(true);
+        expect(out.body.error).toMatch(message);
+      }
+      expect((await admin.query("SELECT job_id, work_order_id, arrived_at, completed_at FROM visits WHERE id = $1", [fx.visit])).rows[0]).toEqual(before);
     });
   });
 
