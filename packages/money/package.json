@@ -17,6 +17,6 @@
     "@typescript-eslint/parser": "^8.20.0",
     "eslint": "^8.57.1",
     "typescript": "^5.7.2",
-    "vitest": "^3.0.5"
+    "vitest": "^4.1.11"
   }
 }
