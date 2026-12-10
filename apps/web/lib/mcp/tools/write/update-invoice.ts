@@ -43,6 +43,11 @@ export async function run(ctx: Session, input: unknown): Promise<unknown> {
       `Invoice ${current.invoice_number} is ${current.status}: only its job, property and deposit_paid_at can change (reopen it to draft with change_invoice_status to edit ${blocked.join(", ")})`,
     );
   }
+  const linkFields = fields.filter((f) => LINK_FIELDS.includes(f));
+  // Two routes, two transactions: never half-apply a combined change.
+  if (body.deposit_paid_at !== undefined && linkFields.length) {
+    throw new ToolUserError("Change the deposit date and the job/property in two separate calls");
+  }
   if (body.deposit_paid_at !== undefined) {
     if (current.status === "paid") throw new ToolUserError(`Invoice ${current.invoice_number} is paid: its deposit date can't change`);
     await callRoute(ctx, "PATCH", `/api/v1/invoices/${invoice_id}`, { deposit_paid_at: body.deposit_paid_at });

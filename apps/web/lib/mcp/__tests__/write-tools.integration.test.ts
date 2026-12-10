@@ -1446,6 +1446,13 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       const before = await call("get_job_summary", { job_id: job });
       expect(before.body.invoices.balance.cents).toBe(0);
 
+      const sentInv = await one(
+        "INSERT INTO invoices (account_id, client_id, invoice_number, created_by, invoice_kind, status, total_cents, sent_at) VALUES ($1, $2, $3, $4, 'progress', 'sent', 5000, now()) RETURNING id",
+        [accountA, norm, `INV-S-${randomUUID().slice(0, 6)}`, ownerA],
+      );
+      const combined = await call("update_invoice", { invoice_id: sentInv, deposit_paid_at: "2026-11-01T12:00:00Z", job_id: job });
+      expect(combined.body.error).toMatch(/two separate calls/);
+      expect((await admin.query("SELECT deposit_paid_at, job_id FROM invoices WHERE id = $1", [sentInv])).rows[0]).toEqual({ deposit_paid_at: null, job_id: null });
       const notes = await call("update_invoice", { invoice_id: paid, notes: "x" });
       expect(notes.body.error).toMatch(/only its job, property and deposit_paid_at can change/);
 
