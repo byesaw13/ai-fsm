@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { enforceRevision, expectedRevision, RevisionConflict, revisionConflictResponse, jobsRevision } from "@/lib/approvals/revision";
 import { z } from "zod";
 import { withAuth, withRole } from "../../../../../lib/auth/middleware";
 import type { AuthSession } from "../../../../../lib/auth/middleware";
@@ -176,6 +177,7 @@ export const DELETE = withRole(
         [session.userId, session.accountId, session.role, session.client ?? ""]
       );
 
+      await enforceRevision(expectedRevision(request), () => jobsRevision(client, session.accountId, [id], "update"));
       const existing = await client.query(
         `SELECT * FROM jobs WHERE id = $1 AND account_id = $2 FOR UPDATE`,
         [id, session.accountId]
@@ -230,6 +232,7 @@ export const DELETE = withRole(
       return new NextResponse(null, { status: 204 });
     } catch (err) {
       await client.query("ROLLBACK");
+      if (err instanceof RevisionConflict) return revisionConflictResponse(session.traceId);
       logger.error("[jobs DELETE]", err, { traceId: session.traceId });
       return NextResponse.json(
         { error: { code: "INTERNAL_ERROR", message: "Failed to delete job", traceId: session.traceId } },

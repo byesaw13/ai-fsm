@@ -90,9 +90,9 @@ export function ChangeOrdersClient({ estimateId, initialChangeOrders }: ChangeOr
 
     try {
       const url = editingId
-        ? `/api/v1/change-orders?id=${editingId}`
+        ? `/api/v1/change-orders/${editingId}`
         : "/api/v1/change-orders";
-      const method = "POST";
+      const method = editingId ? "PATCH" : "POST";
 
       const body = editingId
         ? { title: title.trim(), description: description.trim() || null, notes: notes.trim() || null, line_items: validItems.map((item, i) => ({ ...item, description: item.description.trim(), sort_order: i })) }
@@ -126,7 +126,7 @@ export function ChangeOrdersClient({ estimateId, initialChangeOrders }: ChangeOr
     setSaving(true);
     setError(null);
     try {
-      const res = await fetch(`/api/v1/change-orders?id=${id}`, {
+      const res = await fetch(`/api/v1/change-orders/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),

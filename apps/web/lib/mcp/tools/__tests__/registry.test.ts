@@ -25,6 +25,10 @@ const EXPECTED = [
   "events_since",
   "search_job_outcomes",
   "draft_estimate",
+  "list_work_orders",
+  "get_work_order",
+  "list_change_orders",
+  "search_everything",
   "list_approval_requests",
   "get_approval_status",
   "list_commitments",
@@ -89,12 +93,25 @@ const EXPECTED_WRITE = [
   "update_expense",
   "set_expense_lines",
   "delete_expense",
+  "create_work_order",
+  "update_work_order",
+  "complete_work_order",
+  "split_work_order",
+  "delete_work_order",
+  "set_work_order_task_outcome",
+  "create_change_order",
+  "update_change_order",
+  "manage_job_materials",
+  "link_expenses_to_job",
+  "send_customer_report",
+  "delete_job",
+  "delete_client",
 ];
 
 const EXPECTED_PUSH = ["notify_owner"];
 
 describe("tool registry", () => {
-  it("exposes exactly the thirty read tools, fifty write tools and notify_owner", () => {
+  it("exposes exactly the thirty-four read tools, sixty-three write tools and notify_owner", () => {
     expect(readTools.map((t) => t.name).sort()).toEqual([...EXPECTED].sort());
     expect(writeTools.map((t) => t.name).sort()).toEqual([...EXPECTED_WRITE].sort());
     expect(pushTools.map((t) => t.name)).toEqual(EXPECTED_PUSH);
@@ -120,12 +137,13 @@ describe("tool registry", () => {
       for (const route of t.routes) {
         expect(route).toMatch(/^(GET|POST|PUT|PATCH|DELETE) \/api\/v1\//);
         if (t.risk !== "customer_send") {
-          expect(route, `${t.name} -> ${route}`).not.toMatch(/send|sms|email|portal|outbox/);
+          expect(route, `${t.name} -> ${route}`).not.toMatch(/send|sms|email|portal|outbox|customer-report/);
         }
       }
     }
-    expect(writeTools.filter((t) => t.risk === "customer_send").map((t) => t.name).sort()).toEqual(["send_estimate", "send_invoice"]);
+    expect(writeTools.filter((t) => t.risk === "customer_send").map((t) => t.name).sort()).toEqual(["send_customer_report", "send_estimate", "send_invoice"]);
     expect(CUSTOMER_SEND_PATH.test("/api/v1/estimates/x/send")).toBe(true);
+    expect(CUSTOMER_SEND_PATH.test("/api/v1/jobs/x/customer-report")).toBe(true);
     for (const t of readTools) {
       for (const route of t.routes ?? []) expect(route).toMatch(/^GET \/api\/v1\//);
     }

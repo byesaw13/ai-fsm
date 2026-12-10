@@ -11,6 +11,8 @@ import { loadReportEditor } from "@/lib/job-reports/load";
 import { cleanRecords, REPORT_AREAS, REPORT_WORK_TYPES } from "@/lib/job-reports/logic";
 import { saveRecordsToVault } from "@/lib/job-reports/vault";
 import { logger } from "@/lib/logger";
+import { enforceRevision, expectedRevision, RevisionConflict, revisionConflictResponse } from "@/lib/approvals/revision";
+import { jobReportRevision } from "@/lib/job-reports/revision";
 import { VAULT_CATEGORIES } from "@ai-fsm/domain";
 
 export const dynamic = "force-dynamic";
@@ -49,9 +51,12 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
     return NextResponse.json({ error: { code: "VALIDATION_ERROR", message: "Invalid report", traceId: session.traceId } }, { status: 400 });
   }
   const input = parsed.data;
+  const approved = expectedRevision(request);
 
   try {
     const result = await withDbSession(session, async (db) => {
+      // An approved send_customer_report: refuse if the report or its recipient changed since the tap.
+      await enforceRevision(approved, () => jobReportRevision(db, session.accountId, jobId, "no key update"));
       const editor = await loadReportEditor(db, session.accountId, jobId);
       if (!editor) return { status: 404, error: "Job not found" } as const;
       const report = editor.report;
@@ -169,6 +174,7 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
     if (!sent.ok) return NextResponse.json({ error: { code: "SEND_FAILED", message: sent.error } }, { status: 502 });
     return NextResponse.json({ sent: "sms" });
   } catch (err) {
+    if (err instanceof RevisionConflict) return revisionConflictResponse(session.traceId);
     logger.error("POST customer-report failed", err, { traceId: session.traceId });
     return NextResponse.json({ error: { code: "INTERNAL_ERROR", message: "Could not save the report", traceId: session.traceId } }, { status: 500 });
   }

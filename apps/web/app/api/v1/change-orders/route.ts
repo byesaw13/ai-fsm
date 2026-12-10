@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { withAuth, withRole } from "@/lib/auth/middleware";
 import { appendAuditLog } from "@/lib/db/audit";
-import { getPool, queryOne } from "@/lib/db";
+import { getPool, queryForSession } from "@/lib/db";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -49,12 +49,17 @@ export const POST = withRole(["owner", "admin", "tech"], async (request, session
 
   try {
     await client.query("BEGIN");
+    await client.query(
+      `SELECT set_config('app.current_user_id', $1, true), set_config('app.current_account_id', $2, true),
+              set_config('app.current_role', $3, true), set_config('app.client', $4, true)`,
+      [session.userId, session.accountId, session.role, session.client ?? ""],
+    );
 
     // Verify estimate belongs to account and is approved
-    const estimate = await queryOne<{ id: string; status: string; client_id: string }>(
-      `SELECT id, status, client_id FROM estimates WHERE id = $1 AND account_id = $2`,
+    const estimate = (await client.query<{ id: string; status: string; client_id: string }>(
+      `SELECT id, status, client_id FROM estimates WHERE id = $1 AND account_id = $2 FOR KEY SHARE`,
       [data.estimate_id, session.accountId]
-    );
+    )).rows[0];
 
     if (!estimate) {
       await client.query("ROLLBACK");
@@ -146,24 +151,26 @@ export const GET = withAuth(async (request, session) => {
     const params: unknown[] = [session.accountId];
 
     if (estimateId) {
+      if (!/^[0-9a-f-]{36}$/i.test(estimateId)) return NextResponse.json({ data: [] });
       query += ` AND co.estimate_id = $2`;
       params.push(estimateId);
     }
 
     query += ` ORDER BY co.created_at DESC`;
 
-    const { rows } = await getPool().query(query, params);
-
-    // Fetch line items for each change order
+    const rows = await queryForSession(session, query, params);
+    const items = await queryForSession<{ change_order_id: string }>(
+      session,
+      `SELECT li.change_order_id, li.id, li.description, li.quantity, li.unit_price_cents, li.total_cents, li.sort_order
+         FROM change_order_line_items li
+        WHERE li.change_order_id = ANY($1::uuid[])
+        ORDER BY li.sort_order ASC`,
+      [rows.map((co) => co.id)],
+    );
     for (const co of rows) {
-      const { rows: items } = await getPool().query(
-        `SELECT id, description, quantity, unit_price_cents, total_cents, sort_order
-         FROM change_order_line_items
-         WHERE change_order_id = $1
-         ORDER BY sort_order ASC`,
-        [co.id]
-      );
-      co.line_items = items;
+      co.line_items = items
+        .filter((li) => li.change_order_id === co.id)
+        .map(({ change_order_id: _co, ...li }) => li);
     }
 
     return NextResponse.json({ data: rows });

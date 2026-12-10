@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { enforceRevision, expectedRevision, RevisionConflict, revisionConflictResponse, clientRevision } from "@/lib/approvals/revision";
 import { z } from "zod";
 import { withRole } from "@/lib/auth/middleware";
 import type { AuthSession } from "@/lib/auth/middleware";
@@ -257,6 +258,7 @@ export const DELETE = withRole(["owner", "admin"], async (request: NextRequest, 
       [session.userId, session.accountId, session.role, session.client ?? ""]
     );
 
+    await enforceRevision(expectedRevision(request), () => clientRevision(client, session.accountId, id, "update"));
     const existing = await client.query<{ id: string; name: string }>(
       `SELECT id, name FROM clients WHERE id = $1 AND account_id = $2`,
       [id, session.accountId]
@@ -276,13 +278,17 @@ export const DELETE = withRole(["owner", "admin"], async (request: NextRequest, 
       invoice_count: string;
       property_count: string;
       property_contact_count: string;
+      work_order_count: string;
+      message_count: string;
     }>(
       `SELECT
          (SELECT COUNT(*) FROM jobs WHERE client_id = $1) AS job_count,
          (SELECT COUNT(*) FROM estimates WHERE client_id = $1) AS estimate_count,
          (SELECT COUNT(*) FROM invoices WHERE client_id = $1) AS invoice_count,
          (SELECT COUNT(*) FROM properties WHERE client_id = $1) AS property_count,
-         (SELECT COUNT(*) FROM property_contacts WHERE client_id = $1) AS property_contact_count`,
+         (SELECT COUNT(*) FROM property_contacts WHERE client_id = $1) AS property_contact_count,
+         (SELECT COUNT(*) FROM work_orders WHERE client_id = $1) AS work_order_count,
+         (SELECT COUNT(*) FROM communications_log WHERE client_id = $1) AS message_count`,
       [id]
     );
     const d = deps.rows[0];
@@ -292,6 +298,8 @@ export const DELETE = withRole(["owner", "admin"], async (request: NextRequest, 
     if (Number(d.invoice_count) > 0) blocked.push(`${d.invoice_count} invoice(s)`);
     if (Number(d.property_count) > 0) blocked.push(`${d.property_count} propert(ies)`);
     if (Number(d.property_contact_count) > 0) blocked.push(`${d.property_contact_count} property contact(s)`);
+    if (Number(d.work_order_count) > 0) blocked.push(`${d.work_order_count} work order(s)`);
+    if (Number(d.message_count) > 0) blocked.push(`${d.message_count} message(s)`);
 
     if (blocked.length > 0) {
       await client.query("ROLLBACK");
@@ -322,6 +330,7 @@ export const DELETE = withRole(["owner", "admin"], async (request: NextRequest, 
     return NextResponse.json({ deleted: true });
   } catch (err) {
     await client.query("ROLLBACK");
+    if (err instanceof RevisionConflict) return revisionConflictResponse(session.traceId);
     logger.error("[clients DELETE]", err, { traceId: session.traceId, clientId: id });
     return NextResponse.json(
       { error: { code: "INTERNAL_ERROR", message: "Failed to delete customer", traceId: session.traceId } },
