@@ -27,6 +27,13 @@ describe("buildPushPayload", () => {
     expect(p.title.endsWith("…")).toBe(true);
   });
 
+  it("gives an approval push room for a whole customer text (TASK-273)", () => {
+    const text = "T".repeat(560);
+    expect(buildPushPayload({ title: "Approve?", body: text, approvalId: "a1" }).body).toBe(text);
+    expect(buildPushPayload({ title: "Approve?", body: "B".repeat(900), approvalId: "a1" }).body.length).toBeLessThanOrEqual(640);
+    expect(buildPushPayload({ title: "x", body: text }).body.length).toBeLessThanOrEqual(180);
+  });
+
   it("falls back to a default title", () => {
     expect(buildPushPayload({ title: "" }).title).toBe("Dovetails");
   });

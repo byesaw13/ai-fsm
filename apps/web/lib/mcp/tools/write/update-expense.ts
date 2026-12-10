@@ -34,7 +34,7 @@ const tool: WriteToolModule = {
   name: "update_expense",
   title: "Update expense",
   description:
-    "Edit an expense's vendor, category, amount, date, job/customer, notes or billable flag through ai-fsm's expenses route (audit logged). Only the fields you pass change. Messages no one.",
+    "Edit an expense's vendor, category, amount, date, job/customer, notes or billable flag (audit logged). Only the fields you pass change. Messages no one.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["PATCH /api/v1/expenses/:id", EXPENSE_GET],

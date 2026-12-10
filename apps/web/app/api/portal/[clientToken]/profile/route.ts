@@ -7,7 +7,7 @@ import { emitAttentionEvent } from "@/lib/attention";
 import { requirePortalClient } from "@/lib/portal/guard";
 import { checkRateLimit, getClientIp, SENSITIVE_RATE_LIMIT } from "@/lib/rate-limit";
 import { logger } from "@/lib/logger";
-import { BUSINESS_PHONE_DISPLAY, SMS_CONSENT_TEXT } from "@/lib/sms/consent";
+import { BUSINESS_PHONE_DISPLAY, MARKETING_CONSENT_TEXT, SMS_CONSENT_TEXT } from "@/lib/sms/consent";
 import { appendAuditLog } from "@/lib/db/audit";
 import { readJsonCapped } from "@/lib/http/body";
 
@@ -20,6 +20,8 @@ const schema = z
     preferred_contact: z.enum(["sms", "email", "phone"]).optional(),
     /** The customer ticked the texting consent box (never pre-checked). */
     sms_consent: z.literal(true).optional(),
+    /** TASK-273: offers and seasonal reminders; the customer's own box, never pre-checked. */
+    marketing_consent: z.boolean().optional(),
   })
   .strict();
 
@@ -72,8 +74,13 @@ export async function PATCH(
     }
   }
 
+  const marketing =
+    data.marketing_consent === undefined || data.marketing_consent === client.marketing_consent ? null : data.marketing_consent;
+
   const changes: string[] = [];
   if (grantsSmsConsent) changes.push("agreed to texts");
+  if (marketing === true) changes.push("agreed to offers and seasonal reminders");
+  if (marketing === false) changes.push("stopped offers and seasonal reminders");
   if (phone && phone !== client.phone) changes.push(`phone ${client.phone ?? "(none)"} → ${phone}`);
   if (data.preferred_contact && data.preferred_contact !== client.preferred_contact) {
     changes.push(`prefers ${CONTACT_LABEL[data.preferred_contact]}`);
@@ -137,22 +144,27 @@ export async function PATCH(
            sms_consent_at = CASE WHEN $4 THEN now() ELSE sms_consent_at END,
            sms_consent_source = CASE WHEN $4 THEN 'portal' ELSE sms_consent_source END,
            sms_consent_text = CASE WHEN $4 THEN $5 ELSE sms_consent_text END,
+           marketing_consent = COALESCE($6, marketing_consent),
+           marketing_consent_at = CASE WHEN $6 IS NULL THEN marketing_consent_at ELSE now() END,
+           marketing_consent_source = CASE WHEN $6 IS NULL THEN marketing_consent_source WHEN $6 THEN 'portal' ELSE 'portal_opt_out' END,
+           marketing_consent_text = CASE WHEN $6 THEN $7 ELSE marketing_consent_text END,
            updated_at = now()
        WHERE id = $1`,
-      [client.id, phone ?? null, data.preferred_contact ?? null, grantsSmsConsent, SMS_CONSENT_TEXT],
+      [client.id, phone ?? null, data.preferred_contact ?? null, grantsSmsConsent, SMS_CONSENT_TEXT, marketing, MARKETING_CONSENT_TEXT],
     );
-    if (phone || data.preferred_contact || grantsSmsConsent) {
+    if (phone || data.preferred_contact || grantsSmsConsent || marketing !== null) {
       await appendAuditLog(db, {
         account_id: client.account_id,
         entity_type: "client",
         entity_id: client.id,
         action: "update",
         actor_id: client.id, // the customer, via the portal
-        old_value: { phone: client.phone, preferred_contact: client.preferred_contact, sms_consent: client.sms_consent },
+        old_value: { phone: client.phone, preferred_contact: client.preferred_contact, sms_consent: client.sms_consent, marketing_consent: client.marketing_consent },
         new_value: {
           phone: phone ?? client.phone,
           preferred_contact: data.preferred_contact ?? client.preferred_contact,
           sms_consent: client.sms_consent || grantsSmsConsent,
+          ...(marketing !== null ? { marketing_consent: marketing } : {}),
           source: "portal_profile",
           ...(emailPending ? { email_change_requested: newEmail } : {}),
         },

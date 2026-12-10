@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { withRole } from "@/lib/auth/middleware";
 import type { AuthSession } from "@/lib/auth/middleware";
-import { queryOne } from "@/lib/db";
+import { queryOneForSession, withDbSession } from "@/lib/db";
+import { enforceRevision, expectedRevision, RevisionConflict, revisionConflictResponse } from "@/lib/approvals/revision";
+import { textRevision } from "@/lib/sms/send-revision";
+import { amountDueCents } from "@/lib/invoices/payments";
 import { logger } from "@/lib/logger";
 import { normalizePhone } from "@/lib/phone";
 import { isSmsGatewayConfigured, sendSmsViaGateway } from "@/lib/sms/gateway";
@@ -17,6 +20,8 @@ const bodySchema = z.object({
   message: z.string().min(1).max(1600),
   /** Optional job to attach the communication to */
   job_id: z.string().uuid().optional().nullable(),
+  /** A billing text: the invoice it is about (must be this customer's, sent and unpaid). */
+  invoice_id: z.string().uuid().optional(),
 });
 
 /**
@@ -72,12 +77,25 @@ export const POST = withRole(
       );
     }
 
-    const client = await queryOne<{
+    // An approved chat text (x-expected-revision): refuse if the customer's
+    // phone or consent, or the invoice, changed since the owner approved it.
+    const invoiceId = parsed.data.invoice_id ?? null;
+    try {
+      await withDbSession(session, (db) =>
+        enforceRevision(expectedRevision(request), () => textRevision(db, session.accountId, clientId, invoiceId, "no key update")),
+      );
+    } catch (err) {
+      if (err instanceof RevisionConflict) return revisionConflictResponse(session.traceId);
+      throw err;
+    }
+
+    const client = await queryOneForSession<{
       id: string;
       name: string;
       phone: string | null;
       sms_consent: boolean;
     }>(
+        session,
       `SELECT id, name, phone, sms_consent FROM clients WHERE id = $1 AND account_id = $2`,
       [clientId, session.accountId]
     );
@@ -127,9 +145,36 @@ export const POST = withRole(
       );
     }
 
-    let jobId = parsed.data.job_id ?? null;
+    let invoiceJobId: string | null = null;
+    if (invoiceId) {
+      const inv = await queryOneForSession<{ status: string; job_id: string | null; total_cents: number; paid_cents: number; deposit_cents: number }>(
+        session,
+        `SELECT status, job_id, total_cents, paid_cents, deposit_cents FROM invoices
+          WHERE id = $1 AND account_id = $2 AND client_id = $3`,
+        [invoiceId, session.accountId, clientId]
+      );
+      const refusal = !inv
+        ? "Invoice not found for this customer"
+        : inv.status === "draft"
+          ? "This invoice hasn't been sent yet; send it first"
+          : inv.status === "void"
+            ? "This invoice is void"
+            : amountDueCents(inv.total_cents, Number(inv.paid_cents ?? 0), inv.deposit_cents) <= 0
+              ? "Nothing is due on this invoice"
+              : null;
+      if (refusal) {
+        return NextResponse.json(
+          { error: { code: inv ? "REJECTED" : "NOT_FOUND", message: refusal, traceId: session.traceId } },
+          { status: inv ? 422 : 404 }
+        );
+      }
+      invoiceJobId = inv!.job_id;
+    }
+
+    let jobId = parsed.data.job_id ?? invoiceJobId;
     if (jobId) {
-      const job = await queryOne<{ id: string }>(
+      const job = await queryOneForSession<{ id: string }>(
+        session,
         `SELECT id FROM jobs WHERE id = $1 AND account_id = $2 AND client_id = $3`,
         [jobId, session.accountId, clientId]
       );

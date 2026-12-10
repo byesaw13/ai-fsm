@@ -43,7 +43,7 @@ const tool: WriteToolModule = {
   name: "update_invoice",
   title: "Update invoice",
   description:
-    "Edit an invoice's details (notes, due date, work summary, customer/job/property, deposit paid date) through ai-fsm's invoice route (audit logged). Everything but deposit_paid_at is draft-only; paid and void invoices cannot change. Use manage_invoice_lines for lines.",
+    "Edit an invoice's details (notes, due date, work summary, customer/job/property, deposit paid date) (audit logged). Everything but deposit_paid_at is draft-only; paid and void invoices cannot change. Use manage_invoice_lines for lines.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: [INVOICE_GET, "PATCH /api/v1/invoices/:id"],

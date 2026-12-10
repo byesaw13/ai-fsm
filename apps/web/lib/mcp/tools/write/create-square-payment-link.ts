@@ -23,7 +23,7 @@ const tool: WriteToolModule = {
   name: "create_square_payment_link",
   title: "Create Square payment link",
   description:
-    "Create a Square checkout link for a sent invoice's balance or a custom amount, through ai-fsm's square-link route; it records a pending payment that Square marks paid when the customer pays. It messages no one: the owner shares the URL.",
+    "Create a Square checkout link for a sent invoice's balance or a custom amount; it records a pending payment that Square marks paid when the customer pays. It messages no one: the owner shares the URL.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["POST /api/v1/invoices/:id/square-link"],

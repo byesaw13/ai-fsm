@@ -73,6 +73,7 @@ interface ClientRow extends Record<string, unknown> {
   account_name: string;
   preferred_contact: string;
   sms_consent: boolean;
+  marketing_consent: boolean;
 }
 
 interface CommRow extends Record<string, unknown> {
@@ -95,7 +96,7 @@ export default async function ClientPortalPage({
   const [portalSession, client] = await Promise.all([
     getPortalSession(),
     queryOne<ClientRow>(
-      `SELECT c.id, c.name, c.email, c.phone, c.account_id, c.preferred_contact, c.sms_consent,
+      `SELECT c.id, c.name, c.email, c.phone, c.account_id, c.preferred_contact, c.sms_consent, c.marketing_consent,
               a.name AS account_name
        FROM clients c
        JOIN accounts a ON a.id = c.account_id
@@ -538,6 +539,7 @@ export default async function ClientPortalPage({
             email={client.email}
             preferredContact={client.preferred_contact}
             smsConsent={client.sms_consent}
+            marketingConsent={client.marketing_consent}
             readOnly={readOnly}
           />
           {client.sms_consent && !readOnly && (

@@ -59,7 +59,15 @@ vi.mock("../../push/send", async (importOriginal) => ({
 
 // No real email, text, PDF render or Square call: the invoice send and
 // payment-link routes run for real down to these delivery edges.
-const delivery = vi.hoisted(() => ({ emails: [] as Array<{ to: string; subject: string }>, texts: 0, logged: [] as string[] }));
+const delivery = vi.hoisted(() => ({
+  emails: [] as Array<{ to: string; subject: string }>,
+  texts: 0,
+  logged: [] as string[],
+  /** TASK-273 texting tests turn the gateway on and let texts succeed. */
+  gateway: false,
+  smsOk: false,
+  lastText: null as null | { phone: string; message: string },
+}));
 vi.mock("../../email/mailer", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../email/mailer")>()),
   isEmailConfigured: () => true,
@@ -70,9 +78,11 @@ vi.mock("../../email/mailer", async (importOriginal) => ({
 }));
 vi.mock("../../sms/gateway", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../sms/gateway")>()),
-  sendSmsViaGateway: async () => {
+  isSmsGatewayConfigured: () => delivery.gateway,
+  sendSmsViaGateway: async (opts: { phone: string; message: string }) => {
     delivery.texts++;
-    return { ok: false, error: "no texts in tests" };
+    delivery.lastText = { phone: opts.phone, message: opts.message };
+    return delivery.smsOk ? { ok: true, messageId: `msg-${delivery.texts}` } : { ok: false, error: "no texts in tests" };
   },
 }));
 // lib/invoices/send.ts logs through the bare pool (no account session), which
@@ -178,6 +188,7 @@ import { POST as JOB_LINK_EXPENSES_POST } from "../../../app/api/v1/jobs/[id]/li
 import { GET as JOB_LINKABLE_EXPENSES_GET } from "../../../app/api/v1/jobs/[id]/linkable-expenses/route";
 import { POST as JOB_REPORT_POST } from "../../../app/api/v1/jobs/[id]/customer-report/route";
 import { POST as VISIT_REASSIGN_POST } from "../../../app/api/v1/visits/[id]/reassign/route";
+import { POST as CLIENT_SMS_POST } from "../../../app/api/v1/clients/[id]/sms/route";
 import { createSession } from "../../auth/session";
 import { INTERNAL_SECRET_HEADER, internalApiSecret } from "../../auth/service-token";
 import createDraftEstimateTool from "../tools/write/create-draft-estimate";
@@ -278,6 +289,7 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ["DELETE", /^\/api\/v1\/jobs\/[^/]+$/, JOB_DELETE],
   ["DELETE", /^\/api\/v1\/clients\/[^/]+$/, CLIENT_DELETE],
   ["POST", /^\/api\/v1\/visits\/[^/]+\/reassign$/, VISIT_REASSIGN_POST],
+  ["POST", /^\/api\/v1\/clients\/[^/]+\/sms$/, CLIENT_SMS_POST],
 ];
 
 /** Every loopback request a write tool made (method, path, client header). */
@@ -390,6 +402,8 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
   const estimateSends: string[] = [];
   /** Jobs whose report send_customer_report reached the route for (publish then send, or a raced publish). */
   const reportSends: string[] = [];
+  /** Customers an approved chat text reached the texting route for (TASK-273). */
+  const textSends: string[] = [];
   /** Work orders the TASK-271 tests made, in order. */
   const wos: string[] = [];
   const savedEnv = { ...process.env };
@@ -2357,6 +2371,111 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     });
   });
 
+  describe("texting customers (TASK-273)", () => {
+    const clearHourWindow = () =>
+      admin.query("UPDATE approval_requests SET created_at = created_at - interval '2 hours' WHERE account_id = $1", [accountA]);
+    const approve = (approvalId: string) => call("approve_request", { approval_id: approvalId, code: codeFor(approvalId) });
+    const fx: Record<string, string> = {};
+    beforeAll(async () => {
+      await clearHourWindow();
+      delivery.gateway = true;
+      delivery.smsOk = true;
+      fx.texter = await one(
+        "INSERT INTO clients (account_id, name, phone, sms_consent, sms_consent_source) VALUES ($1, 'Tess Texter', '+16035550142', true, 'portal') RETURNING id",
+        [accountA],
+      );
+      fx.never = await one("INSERT INTO clients (account_id, name, phone) VALUES ($1, 'Nora Never', '+16035550143') RETURNING id", [accountA]);
+      fx.stopped = await one(
+        "INSERT INTO clients (account_id, name, phone, sms_consent, sms_consent_source, sms_consent_at) VALUES ($1, 'Stu Stopped', '+16035550144', false, 'sms_stop', now()) RETURNING id",
+        [accountA],
+      );
+      fx.job = await one("INSERT INTO jobs (account_id, client_id, title, created_by) VALUES ($1, $2, 'Tess gutters', $3) RETURNING id", [accountA, fx.texter, ownerA]);
+      fx.invoice = await one(
+        "INSERT INTO invoices (account_id, client_id, job_id, invoice_number, created_by, invoice_kind, status, total_cents, paid_cents) VALUES ($1, $2, $3, $4, $5, 'standard', 'sent', 42500, 10000) RETURNING id",
+        [accountA, fx.texter, fx.job, `INV-T-${randomUUID().slice(0, 6)}`, ownerA],
+      );
+      fx.job2 = await one("INSERT INTO jobs (account_id, client_id, title, created_by) VALUES ($1, $2, 'Tess fence', $3) RETURNING id", [accountA, fx.texter, ownerA]);
+      fx.draft = await one(
+        "INSERT INTO invoices (account_id, client_id, job_id, invoice_number, created_by, invoice_kind, status) VALUES ($1, $2, $3, $4, $5, 'standard', 'draft') RETURNING id",
+        [accountA, fx.texter, fx.job2, `INV-D-${randomUUID().slice(0, 6)}`, ownerA],
+      );
+    });
+    afterAll(async () => {
+      delivery.gateway = false;
+      delivery.smsOk = false;
+      await clearHourWindow();
+    });
+
+    it("reply_to_customer: refused without consent or after STOP; the push shows the whole text; sends once approved", async () => {
+      const never = await call("reply_to_customer", { client_id: fx.never, message: "Hi Nora" });
+      expect(never.body.error).toMatch(/hasn't agreed to texts/);
+      const stopped = await call("reply_to_customer", { client_id: fx.stopped, message: "Hi Stu" });
+      expect(stopped.body.error).toMatch(/opted out of texts \(STOP\)/);
+      const long = await call("reply_to_customer", { client_id: fx.texter, message: "x".repeat(400), ask_marketing_consent: true });
+      expect(long.body.error).toMatch(/keep it under 480/);
+
+      const message = "Hi Tess, we can be there Thursday between 8 and 10 to clear the gutters and check the downspouts. Does that work?";
+      const req = await call("reply_to_customer", { client_id: fx.texter, message, job_id: fx.job });
+      expect(req.body.status, JSON.stringify(req.body)).toBe("awaiting_approval");
+      const push = [...pushed.calls].reverse().find((c) => c.input.approvalId === req.body.approval_id)!;
+      expect(push.input.body).toContain(message);
+      expect(push.input.body).toMatch(/^To Tess Texter \(603\) 555-0142: /);
+      const sentBefore = delivery.texts;
+      const done = await approve(req.body.approval_id);
+      expect(done.isError, JSON.stringify(done.body)).toBe(false);
+      expect(delivery.texts).toBe(sentBefore + 1);
+      expect(delivery.lastText).toEqual({ phone: "+16035550142", message });
+      textSends.push(fx.texter);
+    });
+
+    it("reply_to_customer: a STOP after the request is filed blocks the approved text", async () => {
+      const req = await call("reply_to_customer", { client_id: fx.texter, message: "Quick question about the gate" });
+      await admin.query("UPDATE clients SET sms_consent = false, sms_consent_source = 'sms_stop' WHERE id = $1", [fx.texter]);
+      const sentBefore = delivery.texts;
+      const refused = await approve(req.body.approval_id);
+      expect(refused.isError).toBe(true);
+      expect(refused.body.error).toMatch(/changed since the request|opted out/);
+      expect(delivery.texts).toBe(sentBefore);
+      await admin.query("UPDATE clients SET sms_consent = true, sms_consent_source = 'portal' WHERE id = $1", [fx.texter]);
+    });
+
+    it("reply_to_customer can ask for marketing consent; refused once they've agreed", async () => {
+      const req = await call("reply_to_customer", { client_id: fx.texter, message: "Thanks for having us!", ask_marketing_consent: true });
+      const push = [...pushed.calls].reverse().find((c) => c.input.approvalId === req.body.approval_id)!;
+      expect(push.input.body).toMatch(/Thanks for having us! Want occasional offers .* Reply YES/);
+      await call("deny_request", { approval_id: req.body.approval_id });
+      await admin.query("UPDATE clients SET marketing_consent = true WHERE id = $1", [fx.texter]);
+      const again = await call("reply_to_customer", { client_id: fx.texter, message: "Hi", ask_marketing_consent: true });
+      expect(again.body.error).toMatch(/already agreed/);
+      await admin.query("UPDATE clients SET marketing_consent = false WHERE id = $1", [fx.texter]);
+    });
+
+    it("send_billing_text: amount due and pay link in the push; refused for a draft; a payment after the request blocks it", async () => {
+      const draft = await call("send_billing_text", { invoice_id: fx.draft });
+      expect(draft.body.error).toMatch(/hasn't been sent yet/);
+
+      const req = await call("send_billing_text", { invoice_id: fx.invoice, message: "Hi Tess, just a nudge on the gutter job." });
+      expect(req.body.status, JSON.stringify(req.body)).toBe("awaiting_approval");
+      const push = [...pushed.calls].reverse().find((c) => c.input.approvalId === req.body.approval_id)!;
+      expect(push.input.body).toMatch(/Hi Tess, just a nudge on the gutter job\. Invoice INV-T-\w+: \$325\.00 due\. View and pay: \S+\/portal\/invoices\/[0-9a-f-]+ Reply STOP to opt out\./);
+      const sentBefore = delivery.texts;
+      const done = await approve(req.body.approval_id);
+      expect(done.isError, JSON.stringify(done.body)).toBe(false);
+      textSends.push(fx.texter);
+      expect(delivery.texts).toBe(sentBefore + 1);
+      const logged = (await admin.query("SELECT job_id FROM communications_log WHERE account_id = $1 AND client_id = $2 ORDER BY created_at DESC LIMIT 1", [accountA, fx.texter])).rows;
+      expect(logged.length === 0 || logged[0].job_id === fx.job).toBe(true);
+
+      const req2 = await call("send_billing_text", { invoice_id: fx.invoice });
+      await admin.query("UPDATE invoices SET paid_cents = 42500, updated_at = now() + interval '1 second' WHERE id = $1", [fx.invoice]);
+      const refused = await approve(req2.body.approval_id);
+      expect(refused.isError).toBe(true);
+      expect(delivery.texts).toBe(sentBefore + 1);
+      const nothing = await call("send_billing_text", { invoice_id: fx.invoice });
+      expect(nothing.body.error).toMatch(/Nothing is due/);
+    });
+  });
+
   describe("expense tools", () => {
     const ex: Record<string, string> = {};
 
@@ -2469,9 +2588,13 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
     });
   });
 
-  it("every loopback call carried the caller's client name; the only sends were approved invoices, estimates and job reports", () => {
+  it("every loopback call carried the caller's client name; the only sends were approved invoices, estimates, job reports and texts", () => {
     expect(internalCalls.length).toBeGreaterThan(8);
-    const sends = internalCalls.filter((c) => /send|sms|email|portal|outbox|customer-report/.test(c.path));
+    const sends = internalCalls.filter((c) => /send|sms|email|portal|outbox|customer-report/.test(c.path) && !/\/sms$/.test(c.path));
+    // TASK-273: two approved texts reached the texting route (a reply and a billing text);
+    // the two whose customer or invoice changed after the request were refused before it.
+    expect(internalCalls.filter((c) => /\/sms$/.test(c.path)).map((c) => c.path)).toEqual(textSends.map((id) => `/api/v1/clients/${id}/sms`));
+    expect(textSends).toHaveLength(2);
     // inv.raced reached the route after approval and was refused there (409, nothing sent).
     expect(sends.map((c) => c.path)).toEqual([
       `/api/v1/invoices/${inv.sent}/send`, `/api/v1/invoices/${inv.raced}/send`, `/api/v1/invoices/${inv.logged}/send`,

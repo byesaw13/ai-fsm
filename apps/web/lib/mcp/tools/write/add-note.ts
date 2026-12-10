@@ -26,7 +26,7 @@ const tool: WriteToolModule = {
   name: "add_note",
   title: "Add property note",
   description:
-    "Add an office note to a property's record through ai-fsm's property notes route (audit logged). Internal only; the customer never sees it.",
+    "Add an office note to a property's record (audit logged). Internal only; the customer never sees it.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["POST /api/v1/properties/:id/notes"],

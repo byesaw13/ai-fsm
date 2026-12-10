@@ -58,7 +58,7 @@ const tool: WriteToolModule = {
   name: "manage_invoice_lines",
   title: "Add, change or remove an invoice line",
   description:
-    "Add, update or remove one line on a draft invoice through ai-fsm's line-item routes; totals are recalculated and the change is audit logged. Update keeps any field you leave out. Remove deletes the line and is not reversible (add it again to undo). Sent invoices cannot be edited: reopen to draft first.",
+    "Add, update or remove one line on a draft invoice; totals are recalculated and the change is audit logged. Update keeps any field you leave out. Remove deletes the line and is not reversible (add it again to undo). Sent invoices cannot be edited: reopen to draft first.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: [

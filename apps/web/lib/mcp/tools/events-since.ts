@@ -207,7 +207,7 @@ const tool: ToolModule = {
   name: "events_since",
   title: "Events since cursor",
   description:
-    "New activity, oldest first by when it was recorded: texts, calls and emails in (text_in, call_in, email_in; each with a comm block: channel, direction, outcome, byPerson, counterpart, threadRef, recipient, clientId), texts and calls a person sent by hand, and emails Nick sent from Gmail (text_out, call_out, email_out; automated sends and templated estimate or invoice emails are not included), visits and walkthroughs closed, estimates approved or declined, and other account events. Each event has occurredAt (when it was recorded; the paging key) and at (when it really happened; use this for display and ordering a conversation: a call or email can be recorded hours after it happened). byPerson is false for templated sends. Pass back the returned cursor to get only newer events.",
+    "New activity, oldest first by when it was recorded: texts, calls and emails in (text_in, call_in, email_in, each with a comm block); texts and calls a person sent and emails Nick sent from Gmail (text_out, call_out, email_out; automated and templated sends excluded); closed visits and walkthroughs, estimate decisions and other account events. occurredAt is when it was recorded (the paging key); at is when it happened: use it for display and ordering, since a call or email can be recorded hours later. byPerson is false for templated sends. Pass back the cursor to get only newer events.",
   inputShape,
   annotations: READ_ONLY,
   run,

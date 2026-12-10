@@ -31,7 +31,7 @@ const tool: WriteToolModule = {
   name: "create_expense",
   title: "Create expense",
   description:
-    "Record a business expense (receipt) through ai-fsm's expenses route (audit logged). A fuel expense is also logged against a vehicle. If an expense for the same vendor, date and amount already exists, it is merged into that one (merged_into_existing). Messages no one; add receipt lines with set_expense_lines.",
+    "Record a business expense (receipt) (audit logged). A fuel expense is also logged against a vehicle. If an expense for the same vendor, date and amount already exists, it is merged into that one (merged_into_existing). Messages no one; add receipt lines with set_expense_lines.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["POST /api/v1/expenses", EXPENSE_GET],

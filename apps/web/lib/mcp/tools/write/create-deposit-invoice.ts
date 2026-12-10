@@ -21,7 +21,7 @@ const tool: WriteToolModule = {
   name: "create_deposit_invoice",
   title: "Create deposit invoice",
   description:
-    "Create the draft deposit invoice for a job with an approved estimate (the estimate's deposit, else the company deposit %), through ai-fsm's deposit-invoice route. Returns the existing one (created: false) if there already is one. Nothing goes to the customer.",
+    "Create the draft deposit invoice for a job with an approved estimate (the estimate's deposit, else the company deposit %). Returns the existing one (created: false) if there already is one. Nothing goes to the customer.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["POST /api/v1/jobs/:id/deposit-invoice", INVOICE_GET],

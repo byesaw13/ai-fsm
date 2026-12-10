@@ -19,7 +19,7 @@ const tool: WriteToolModule = {
   name: "add_materials_from_expenses",
   title: "Add job materials to invoice from expenses",
   description:
-    "Add the job's not-yet-billed material receipts (and the handling fee) to its draft invoice, through ai-fsm's materials-from-expenses route. Receipts already on an invoice are skipped.",
+    "Add the job's not-yet-billed material receipts (and the handling fee) to its draft invoice. Receipts already on an invoice are skipped.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["POST /api/v1/invoices/:id/materials-from-expenses"],

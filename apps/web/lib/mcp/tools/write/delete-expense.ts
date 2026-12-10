@@ -56,7 +56,7 @@ const tool: WriteToolModule = {
   name: "delete_expense",
   title: "Delete expense",
   description:
-    "Permanently delete an expense and its receipt lines through ai-fsm's expenses route (audit logged). " +
+    "Permanently delete an expense and its receipt lines (audit logged). " +
     NEEDS_APPROVAL,
   inputShape,
   annotations: DESTRUCTIVE,

@@ -24,7 +24,7 @@ const DOS_TOOLS = [
 
 const APPROVAL_TOOLS = ["list_approval_requests", "get_approval_status", "approve_request", "deny_request", "list_commitments", "create_commitment"];
 const RISKY_SUFFIX =
-  "Needs the owner's approval: this files a request and pings the owner's phone; nothing happens until they approve. Before calling, tell the owner exactly who and what it affects.";
+  "Needs owner approval: files a request and pings their phone; nothing happens until they approve. First tell the owner who and what it affects.";
 
 describe("visibleTools", () => {
   it("keeps the DovetailsOS list exactly as today", () => {
@@ -35,7 +35,7 @@ describe("visibleTools", () => {
   it("shows other clients every non-hidden tool (including notify_owner), plus every DOS-hidden tool", () => {
     const names = visibleTools("claude").map((t) => t.name);
     expect(names).toContain("notify_owner");
-    expect(names).toHaveLength(100);
+    expect(names).toHaveLength(102);
     expect(names).toEqual(expect.arrayContaining(APPROVAL_TOOLS));
     for (const t of tools.filter((t) => t.hiddenFrom?.includes("dovetails-os"))) expect(names).toContain(t.name);
     for (const t of tools.filter((t) => t.kind !== "push")) {

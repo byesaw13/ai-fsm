@@ -37,3 +37,20 @@ export const SMS_STOP_REPLY =
 /** Auto-reply when customer texts START (or UNSTOP, YES) after opt-out. */
 export const SMS_START_REPLY =
   "You are re-subscribed to Dovetails Services LLC service texts. Msg frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help.";
+
+/**
+ * Marketing consent (TASK-273): separate from service texts, off until the
+ * customer turns it on. Stored with the client when they agree.
+ */
+export const MARKETING_CONSENT_TEXT =
+  "I agree to receive occasional offers and seasonal maintenance reminders from Dovetails Services LLC by text and email. Not required to get service. Msg & data rates may apply. Reply STOP or unsubscribe any time.";
+
+/**
+ * The question appended to a chat-sent text when asking for marketing consent.
+ * A bare YES counts as consent only while this is the latest text we sent them.
+ */
+export const MARKETING_ASK =
+  "Want occasional offers and seasonal maintenance reminders from us too? Reply YES. (Not required for service.)";
+
+export const MARKETING_YES_REPLY =
+  "Thanks! You'll get occasional offers and seasonal reminders from Dovetails Services LLC. Reply STOP any time to opt out.";
