@@ -31,7 +31,9 @@ const content = z.object({
 });
 const body = z.discriminatedUnion("action", [
   content.extend({ action: z.literal("save") }),
-  content.extend({ action: z.literal("publish") }),
+  // send_channel: publish and send in one request, so an approved send goes to
+  // the recipient read under the same lock as the revision check (TASK-271).
+  content.extend({ action: z.literal("publish"), send_channel: z.enum(["email", "sms"]).optional() }),
   z.object({ action: z.literal("withdraw") }),
   z.object({ action: z.literal("skip") }),
   z.object({ action: z.literal("send"), channel: z.enum(["email", "sms"]) }),
@@ -88,7 +90,7 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
 
       if (input.action === "send") {
         if (!report || report.status !== "published") return { status: 409, error: "Publish the report first" } as const;
-        return { status: 200, send: { report, editor } } as const;
+        return { status: 200, send: { report, editor, channel: input.channel } } as const;
       }
 
       if (!editor.recipient.ok) return { status: 409, error: editor.recipient.reason } as const;
@@ -128,6 +130,12 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
           jobId, propertyId: editor.job.property_id, records,
         });
       }
+      if (input.action === "publish" && input.send_channel) {
+        return {
+          status: 200,
+          send: { report: { share_token: rows[0].share_token, title: input.title }, editor, channel: input.send_channel },
+        } as const;
+      }
       return { status: 200, data: { status: rows[0].status, url: reportUrl(rows[0].share_token), vault_added: vaultAdded } } as const;
     });
 
@@ -137,12 +145,11 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
     if ("data" in result) return NextResponse.json(result.data);
 
     // send — outside the transaction (network calls).
-    const { report, editor } = result.send;
+    const { report, editor, channel } = result.send;
     const r = editor.recipient;
     if (!r.ok) return NextResponse.json({ error: { code: "REJECTED", message: r.reason } }, { status: 409 });
     const url = reportUrl(report.share_token);
     const first = (r.name ?? "").split(" ")[0] || "there";
-    const channel = (input as { channel: "email" | "sms" }).channel;
 
     if (channel === "email") {
       if (!r.email) return NextResponse.json({ error: { code: "REJECTED", message: "No email on file" } }, { status: 409 });
@@ -157,7 +164,7 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
         clientId: r.clientId, jobId, bodyPreview: `Job report: ${report.title}`, initiatedBy: session.userId, isAutomated: true,
       });
       if (!sent.ok) return NextResponse.json({ error: { code: "SEND_FAILED", message: sent.error ?? "Email failed" } }, { status: 502 });
-      return NextResponse.json({ sent: "email" });
+      return NextResponse.json({ sent: "email", url });
     }
 
     const phone = normalizePhone(r.phone);
@@ -172,7 +179,7 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
       outcome: sent.ok ? "sent" : "failed", initiatedBy: session.userId, isAutomated: true,
     });
     if (!sent.ok) return NextResponse.json({ error: { code: "SEND_FAILED", message: sent.error } }, { status: 502 });
-    return NextResponse.json({ sent: "sms" });
+    return NextResponse.json({ sent: "sms", url });
   } catch (err) {
     if (err instanceof RevisionConflict) return revisionConflictResponse(session.traceId);
     logger.error("POST customer-report failed", err, { traceId: session.traceId });

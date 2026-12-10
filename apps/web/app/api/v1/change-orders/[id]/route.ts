@@ -137,7 +137,14 @@ export const PATCH = withRole(["owner", "admin"], async (request, session) => {
       }
     }
 
-    // Push WHERE params after all SET params so indices don't collide
+    // A tax change without new lines re-taxes the current subtotal.
+    if (!data.line_items && data.tax_rate !== undefined) {
+      const taxCents = Math.round((existing.subtotal_cents * data.tax_rate) / 100);
+      updates.push(`tax_cents = $${idx++}`, `total_cents = $${idx++}`);
+      params.push(taxCents, existing.subtotal_cents + taxCents);
+    }
+
+        // Push WHERE params after all SET params so indices don't collide
     const whereIdx = idx;
     params.push(id, session.accountId);
 

@@ -2088,6 +2088,14 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       const saved = (await admin.query("SELECT status, total_cents FROM change_orders WHERE id = $1", [co])).rows[0];
       expect(saved).toEqual({ status: "approved", total_cents: 15000 });
 
+      const taxed = await call("create_change_order", {
+        estimate_id: est, title: "Taxed extra", line_items: [{ description: "Rail", quantity: 1, unit_price_cents: 20000 }],
+      });
+      const retax = await call("update_change_order", { change_order_id: taxed.body.change_order_id, tax_rate: 10 });
+      expect(retax.isError, JSON.stringify(retax.body)).toBe(false);
+      expect((await admin.query("SELECT tax_cents, total_cents FROM change_orders WHERE id = $1", [taxed.body.change_order_id])).rows[0])
+        .toEqual({ tax_cents: 2000, total_cents: 22000 });
+
       const late = await call("update_change_order", { change_order_id: co, title: "Too late" });
       expect(late.isError).toBe(true);
       expect(late.body.error).toMatch(/Only a draft/);
@@ -2169,7 +2177,7 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       expect(filed.title).toBe("Send job report: Porch boards");
       expect(filed.body).toMatch(/^To Rae Report \(rae@a\.example\.test\) by email · 0 photos · publishes the report page · "Replaced rotten porch boards"$/);
       expect(delivery.emails.map((m) => m.to)).not.toContain("rae@a.example.test");
-      reportSends.push(job, job);
+      reportSends.push(job);
       const out = await approve(req.body.approval_id);
       expect(out.body.approval, JSON.stringify(out.body)).toMatchObject({ status: "approved" });
       expect(delivery.emails.map((m) => m.to)).toContain("rae@a.example.test");
@@ -2196,6 +2204,24 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       expect(raced.body.approval).toMatchObject({ status: "failed", error: "It changed since the request; ask again" });
       expect(delivery.emails.length).toBe(emailsBefore);
       expect((await admin.query("SELECT count(*)::int AS n FROM portal_job_updates WHERE job_id = $1", [job2])).rows[0].n).toBe(0);
+    });
+
+    it("send_customer_report with the default text: a job title edited after the tap is refused, nothing sent", async () => {
+      const kai = await one("INSERT INTO clients (account_id, name, email) VALUES ($1, 'Kai Default', 'kai@a.example.test') RETURNING id", [accountA]);
+      const job = await one("INSERT INTO jobs (account_id, client_id, title, status, created_by) VALUES ($1, $2, 'Shed door', 'completed', $3) RETURNING id", [accountA, kai, ownerA]);
+      await admin.query(
+        "INSERT INTO invoices (account_id, client_id, job_id, invoice_number, created_by, invoice_kind, status, work_summary) VALUES ($1, $2, $3, $4, $5, 'standard', 'sent', 'Rehung the shed door') RETURNING id",
+        [accountA, kai, job, `INV-R-${randomUUID().slice(0, 6)}`, ownerA],
+      );
+      const req = await call("send_customer_report", { job_id: job, channel: "email" });
+      expect(req.isError, JSON.stringify(req.body)).toBe(false);
+      await admin.query("UPDATE jobs SET title = 'Shed door and frame' WHERE id = $1", [job]);
+      const emailsBefore = delivery.emails.length;
+      const out = await approve(req.body.approval_id);
+      expect(out.isError).toBe(true);
+      expect(out.body.error).toBe("It changed since the request; ask again");
+      expect(delivery.emails.length).toBe(emailsBefore);
+      expect((await admin.query("SELECT count(*)::int AS n FROM portal_job_updates WHERE job_id = $1", [job])).rows[0].n).toBe(0);
     });
 
     it("search_everything finds a customer by phone digits and a work order by title", async () => {

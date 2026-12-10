@@ -92,15 +92,11 @@ export async function run(ctx: Session, input: unknown): Promise<unknown> {
   const a = schema.parse(input);
   const p = plan(await load(ctx, a.job_id), a);
   const path = `/api/v1/jobs/${a.job_id}/customer-report`;
-  let url: string | undefined;
-  if (p.publish) {
-    // The approved-revision check runs on the publish; the send right after it is ours.
-    const { json } = await callRoute(ctx, "POST", path, { action: "publish", ...p.content }, { expectedRevision: ctx.approvedRevision });
-    url = (json as { url?: string }).url;
-    await callRoute(ctx, "POST", path, { action: "send", channel: a.channel });
-  } else {
-    await callRoute(ctx, "POST", path, { action: "send", channel: a.channel }, { expectedRevision: ctx.approvedRevision });
-  }
+  // One request either way: the route checks the approved revision, publishes if
+  // needed and reads the recipient under one lock, then sends to that recipient.
+  const body = p.publish ? { action: "publish", ...p.content, send_channel: a.channel } : { action: "send", channel: a.channel };
+  const { json } = await callRoute(ctx, "POST", path, body, { expectedRevision: ctx.approvedRevision });
+  const url = (json as { url?: string }).url;
   return { job_id: a.job_id, sent: a.channel, to: p.to, title: p.content.title, published: p.publish, ...(url ? { url } : {}) };
 }
 
