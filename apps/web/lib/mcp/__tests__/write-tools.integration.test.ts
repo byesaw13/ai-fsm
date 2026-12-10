@@ -189,6 +189,7 @@ import { GET as JOB_LINKABLE_EXPENSES_GET } from "../../../app/api/v1/jobs/[id]/
 import { POST as JOB_REPORT_POST } from "../../../app/api/v1/jobs/[id]/customer-report/route";
 import { POST as VISIT_REASSIGN_POST } from "../../../app/api/v1/visits/[id]/reassign/route";
 import { POST as CLIENT_SMS_POST } from "../../../app/api/v1/clients/[id]/sms/route";
+import { PATCH as INVOICE_LINKS_PATCH } from "../../../app/api/v1/invoices/[id]/document-links/route";
 import { createSession } from "../../auth/session";
 import { INTERNAL_SECRET_HEADER, internalApiSecret } from "../../auth/service-token";
 import createDraftEstimateTool from "../tools/write/create-draft-estimate";
@@ -290,6 +291,7 @@ const ROUTES: Array<[string, RegExp, Handler]> = [
   ["DELETE", /^\/api\/v1\/clients\/[^/]+$/, CLIENT_DELETE],
   ["POST", /^\/api\/v1\/visits\/[^/]+\/reassign$/, VISIT_REASSIGN_POST],
   ["POST", /^\/api\/v1\/clients\/[^/]+\/sms$/, CLIENT_SMS_POST],
+  ["PATCH", /^\/api\/v1\/invoices\/[^/]+\/document-links$/, INVOICE_LINKS_PATCH],
 ];
 
 /** Every loopback request a write tool made (method, path, client header). */
@@ -1428,6 +1430,42 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       expect(r.isError).toBe(false);
       expect(r.body.invoice).toMatchObject({ id: inv.manual, status: "draft" });
       expect((await invoiceRow(inv.manual)).notes).toBe("Thanks for your business");
+    });
+
+    it("update_invoice links a paid invoice to its job (money untouched); the job then owes nothing even with a void invoice on it", async () => {
+      const norm = await one("INSERT INTO clients (account_id, name) VALUES ($1, 'Norm Boyd') RETURNING id", [accountA]);
+      const job = await one("INSERT INTO jobs (account_id, client_id, title, created_by) VALUES ($1, $2, 'Kitchen faucet', $3) RETURNING id", [accountA, norm, ownerA]);
+      await one(
+        "INSERT INTO invoices (account_id, client_id, job_id, invoice_number, created_by, invoice_kind, status, total_cents) VALUES ($1, $2, $3, $4, $5, 'standard', 'void', 19037) RETURNING id",
+        [accountA, norm, job, `INV-V-${randomUUID().slice(0, 6)}`, ownerA],
+      );
+      const paid = await one(
+        "INSERT INTO invoices (account_id, client_id, invoice_number, created_by, invoice_kind, status, total_cents, paid_cents, sent_at, paid_at) VALUES ($1, $2, $3, $4, 'standard', 'paid', 24718, 24718, now(), now()) RETURNING id",
+        [accountA, norm, `INV-P-${randomUUID().slice(0, 6)}`, ownerA],
+      );
+      const before = await call("get_job_summary", { job_id: job });
+      expect(before.body.invoices.balance.cents).toBe(0);
+
+      const notes = await call("update_invoice", { invoice_id: paid, notes: "x" });
+      expect(notes.body.error).toMatch(/only its job, property and deposit_paid_at can change/);
+
+      const linked = await call("update_invoice", { invoice_id: paid, job_id: job });
+      expect(linked.isError, JSON.stringify(linked.body)).toBe(false);
+      const row = (await admin.query("SELECT job_id, status, total_cents, paid_cents FROM invoices WHERE id = $1", [paid])).rows[0];
+      expect(row).toEqual({ job_id: job, status: "paid", total_cents: 24718, paid_cents: 24718 });
+      const audit = (await auditRows("invoice", paid)).filter((r) => r.new_value?.job_id === job);
+      expectAttributed(audit);
+
+      const after = await call("get_job_summary", { job_id: job });
+      expect(after.body.invoices).toMatchObject({ count: 2, total_invoiced: { cents: 24718 }, total_paid: { cents: 24718 }, balance: { cents: 0 } });
+
+      // A second live final invoice on the same job is refused with a reason, not a 500.
+      const other = await one(
+        "INSERT INTO invoices (account_id, client_id, invoice_number, created_by, invoice_kind, status, total_cents, paid_cents, sent_at, paid_at) VALUES ($1, $2, $3, $4, 'standard', 'paid', 1000, 1000, now(), now()) RETURNING id",
+        [accountA, norm, `INV-P-${randomUUID().slice(0, 6)}`, ownerA],
+      );
+      const clash = await call("update_invoice", { invoice_id: other, job_id: job });
+      expect(clash.body.error).toMatch(/already has a live final invoice/);
     });
 
     it("manage_invoice_lines adds, updates and removes a line; totals follow", async () => {

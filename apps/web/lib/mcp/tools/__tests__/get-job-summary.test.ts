@@ -37,6 +37,43 @@ describe("get_job_summary", () => {
     expect(result.invoices.balance.cents).toBe(300000);
   });
 
+  it("never counts a void invoice, takes deposit credit off what's owed, and shows drafts as not yet sent", async () => {
+    const { exec } = makeExec([
+      { match: /FROM jobs j/, rows: [{ id: JOB_ID, title: "Faucet", description: null, status: "invoiced", priority: 0, created_at: "2026-06-01", client_id: "c1", client_name: "Norman", property_id: null, address: null, city: null, state: null, zip: null }] },
+      { match: /FROM visits/, rows: [] },
+      { match: /FROM estimates/, rows: [] },
+      {
+        match: /FROM invoices/,
+        rows: [
+          { id: "i1", invoice_number: "INV-0024", status: "void", total_cents: 19037, paid_cents: 0, deposit_cents: 0 },
+          { id: "i2", invoice_number: "INV-0021", status: "paid", total_cents: 24718, paid_cents: 24718, deposit_cents: 0 },
+          { id: "i3", invoice_number: "INV-0030", status: "sent", total_cents: 50000, paid_cents: 10000, deposit_cents: 15000 },
+          { id: "i4", invoice_number: "INV-0031", status: "draft", total_cents: 7000, paid_cents: 0, deposit_cents: 0 },
+        ],
+      },
+    ]);
+    const result = (await run(exec, TEST_SESSION, { job_id: JOB_ID })) as {
+      invoices: { count: number; total_invoiced: { cents: number }; total_paid: { cents: number }; balance: { cents: number }; not_yet_sent?: { cents: number } };
+    };
+    expect(result.invoices.count).toBe(4);
+    expect(result.invoices.total_invoiced.cents).toBe(74718);
+    expect(result.invoices.total_paid.cents).toBe(34718);
+    expect(result.invoices.balance.cents).toBe(25000);
+    expect(result.invoices.not_yet_sent?.cents).toBe(7000);
+  });
+
+  it("a job whose only other invoice is void owes nothing", async () => {
+    const { exec } = makeExec([
+      { match: /FROM jobs j/, rows: [{ id: JOB_ID, title: "Faucet", description: null, status: "invoiced", priority: 0, created_at: "2026-06-01", client_id: "c1", client_name: "Norman", property_id: null, address: null, city: null, state: null, zip: null }] },
+      { match: /FROM visits/, rows: [] },
+      { match: /FROM estimates/, rows: [] },
+      { match: /FROM invoices/, rows: [{ id: "i1", invoice_number: "INV-0024", status: "void", total_cents: 19037, paid_cents: 0, deposit_cents: 0 }] },
+    ]);
+    const result = (await run(exec, TEST_SESSION, { job_id: JOB_ID })) as { invoices: { balance: { cents: number }; total_invoiced: { cents: number } } };
+    expect(result.invoices.balance.cents).toBe(0);
+    expect(result.invoices.total_invoiced.cents).toBe(0);
+  });
+
   it("throws for a job outside the account", async () => {
     const { exec } = makeExec([{ match: /FROM jobs j/, rows: [] }]);
     await expect(run(exec, TEST_SESSION, { job_id: JOB_ID })).rejects.toThrow(/No job/);
