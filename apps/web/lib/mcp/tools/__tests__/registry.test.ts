@@ -108,12 +108,14 @@ const EXPECTED_WRITE = [
   "delete_job",
   "delete_client",
   "reassign_visit",
+  "reply_to_customer",
+  "send_billing_text",
 ];
 
 const EXPECTED_PUSH = ["notify_owner"];
 
 describe("tool registry", () => {
-  it("exposes exactly the thirty-five read tools, sixty-four write tools and notify_owner", () => {
+  it("exposes exactly the thirty-five read tools, sixty-six write tools and notify_owner", () => {
     expect(readTools.map((t) => t.name).sort()).toEqual([...EXPECTED].sort());
     expect(writeTools.map((t) => t.name).sort()).toEqual([...EXPECTED_WRITE].sort());
     expect(pushTools.map((t) => t.name)).toEqual(EXPECTED_PUSH);
@@ -133,6 +135,12 @@ describe("tool registry", () => {
     expect(pushTools[0].clients).toEqual(["dovetails-os", "claude"]);
   });
 
+  it("no tool can turn marketing consent on: only the customer does (TASK-273)", () => {
+    for (const t of [...readTools, ...writeTools]) {
+      expect(Object.keys(t.inputShape), t.name).not.toContain("marketing_consent");
+    }
+  });
+
   it("only an approval-gated customer_send tool targets a route that sends to a customer", () => {
     for (const t of writeTools) {
       expect(t.routes.length).toBeGreaterThan(0);
@@ -143,9 +151,10 @@ describe("tool registry", () => {
         }
       }
     }
-    expect(writeTools.filter((t) => t.risk === "customer_send").map((t) => t.name).sort()).toEqual(["send_customer_report", "send_estimate", "send_invoice"]);
+    expect(writeTools.filter((t) => t.risk === "customer_send").map((t) => t.name).sort()).toEqual(["reply_to_customer", "send_billing_text", "send_customer_report", "send_estimate", "send_invoice"]);
     expect(CUSTOMER_SEND_PATH.test("/api/v1/estimates/x/send")).toBe(true);
     expect(CUSTOMER_SEND_PATH.test("/api/v1/jobs/x/customer-report")).toBe(true);
+    expect(CUSTOMER_SEND_PATH.test("/api/v1/clients/x/sms")).toBe(true);
     for (const t of readTools) {
       for (const route of t.routes ?? []) expect(route).toMatch(/^GET \/api\/v1\//);
     }

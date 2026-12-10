@@ -29,7 +29,7 @@ const tool: WriteToolModule = {
   name: "update_estimate_lines",
   title: "Update estimate lines",
   description:
-    "Replace a draft estimate's line items through ai-fsm's estimate route, which recomputes totals, margin and deposit and writes the audit log. Needs the updated_at you read; sent, approved or declined estimates are refused. Nothing is sent to the customer.",
+    "Replace a draft estimate's line items, which recomputes totals, margin and deposit and writes the audit log. Needs the updated_at you read; sent, approved or declined estimates are refused. Nothing is sent to the customer.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["GET /api/v1/estimates/:id", "PATCH /api/v1/estimates/:id"],

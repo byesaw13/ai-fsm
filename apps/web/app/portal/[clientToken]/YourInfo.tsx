@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { BUSINESS_PHONE_DISPLAY, SMS_CONSENT_TEXT_SHORT } from "@/lib/sms/consent";
+import { BUSINESS_PHONE_DISPLAY, MARKETING_CONSENT_TEXT, SMS_CONSENT_TEXT_SHORT } from "@/lib/sms/consent";
 import { formatPhoneDisplay } from "@/lib/phone";
 
 const CONTACT_LABEL: Record<string, string> = { sms: "Text", email: "Email", phone: "Phone call" };
@@ -16,6 +16,7 @@ export function YourInfo({
   email,
   preferredContact,
   smsConsent,
+  marketingConsent,
   readOnly,
 }: {
   clientToken: string;
@@ -24,6 +25,7 @@ export function YourInfo({
   email: string | null;
   preferredContact: string | null;
   smsConsent: boolean;
+  marketingConsent: boolean;
   readOnly: boolean;
 }) {
   const [editing, setEditing] = useState(false);
@@ -34,6 +36,23 @@ export function YourInfo({
   const [saving, setSaving] = useState(false);
   const [consented, setConsented] = useState(smsConsent);
   const [agree, setAgree] = useState(false); // never pre-checked
+  const [offers, setOffers] = useState(marketingConsent); // only the customer turns this on
+
+  async function saveOffers(on: boolean) {
+    setError(null);
+    setOffers(on);
+    const res = await fetch(`/api/portal/${clientToken}/profile`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ marketing_consent: on }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      setOffers(!on);
+      setError("Could not save. Please try again.");
+      return;
+    }
+    setNote(on ? "You'll get occasional offers and seasonal reminders." : "No more offers or seasonal reminders.");
+  }
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -93,6 +112,13 @@ export function YourInfo({
       <div style={row}><span style={{ color: "#6b7280" }}>Phone</span><span>{formatPhoneDisplay(saved.phone) || "—"}</span></div>
       <div style={row}><span style={{ color: "#6b7280" }}>Email</span><span>{email ?? "—"}</span></div>
       <div style={{ ...row, borderBottom: "none" }}><span style={{ color: "#6b7280" }}>Best way to reach you</span><span>{CONTACT_LABEL[saved.preferredContact ?? ""] ?? "—"}</span></div>
+      {!readOnly && (
+        <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, color: "#374151", padding: "10px 0", borderTop: "1px solid #f3f4f6" }}>
+          <input type="checkbox" checked={offers} onChange={(e) => saveOffers(e.target.checked)} style={{ marginTop: 3 }} />
+          <span>{MARKETING_CONSENT_TEXT}</span>
+        </label>
+      )}
+      {error && !editing && <div role="alert" style={{ color: "#991b1b", fontSize: 14, marginBottom: 8 }}>{error}</div>}
       {note && <div style={{ fontSize: 13, color: "#065f46", marginBottom: 8 }}>{note}</div>}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <span style={{ fontSize: 12, color: "#6b7280" }}>Need to change your name or address? Call or text {BUSINESS_PHONE_DISPLAY}.</span>

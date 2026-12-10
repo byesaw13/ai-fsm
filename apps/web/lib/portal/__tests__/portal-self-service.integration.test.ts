@@ -123,6 +123,17 @@ describe.skipIf(!RUN)("portal self-service", () => {
     expect((await patch({ phone: "12" })).status).toBe(400);
   }, 60_000);
 
+  it("profile: offers and seasonal reminders are off until the customer ticks the box, and they can untick it", async () => {
+    const read = async () =>
+      (await db.query(`SELECT marketing_consent, marketing_consent_source, marketing_consent_text IS NOT NULL AS has_text FROM clients WHERE id = $1`, [clientId])).rows[0];
+    expect(await read()).toEqual({ marketing_consent: false, marketing_consent_source: null, has_text: false });
+    expect((await patch({ marketing_consent: true })).status).toBe(200);
+    expect(await read()).toEqual({ marketing_consent: true, marketing_consent_source: "portal", has_text: true });
+    expect((await patch({ marketing_consent: false })).status).toBe(200);
+    expect(await read()).toMatchObject({ marketing_consent: false, marketing_consent_source: "portal_opt_out" });
+    expect((await patch({ marketing_consent: true }, previewCookie)).status).toBe(403);
+  }, 60_000);
+
   it("profile: a new email never applies without verification", async () => {
     const res = await patch({ email: `new-${clientId}@example.com` });
     expect([200, 502]).toContain(res.status); // 502 when SMTP isn't configured

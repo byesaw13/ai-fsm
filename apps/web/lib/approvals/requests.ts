@@ -8,6 +8,7 @@ import type { PoolClient } from "pg";
 import { withDbSession } from "../db";
 import { appendAuditLog } from "../db/audit";
 import { sendPushToUsers } from "../push/send";
+import { APPROVAL_BODY_MAX } from "../push/payload";
 import type { AuthSession } from "../auth/middleware";
 import { ToolUserError, type RiskKind, type Session, type WriteToolModule } from "../mcp/tools/types";
 import { newApprovalCode } from "./codes";
@@ -62,7 +63,7 @@ export async function ownerIds(db: PoolClient, accountId: string): Promise<strin
   return rows.map((r) => r.id);
 }
 
-const PUSH_BODY_MAX = 180;
+const PUSH_BODY_MAX = APPROVAL_BODY_MAX;
 
 /** Filing caps per account, so a runaway caller cannot flood pushes or multiply code guesses. */
 export const MAX_OPEN_REQUESTS = 10;
@@ -70,7 +71,7 @@ export const MAX_REQUESTS_PER_HOUR = 20;
 export const TOO_MANY_OPEN = "Too many approval requests are waiting. Approve or deny the open ones in Dovetails first.";
 export const TOO_MANY_PER_HOUR = "Too many approval requests in the last hour. Try again later.";
 
-/** "<body> · <client> · Code 123456", the body shortened so the code always fits in 180 chars. */
+/** "<body> · <client> · Code 123456", the body shortened so the code always fits (APPROVAL_BODY_MAX). */
 export function approvalPushBody(body: string, client: string, code: string): string {
   const suffix = " · " + client + " · Code " + code;
   const room = PUSH_BODY_MAX - suffix.length;

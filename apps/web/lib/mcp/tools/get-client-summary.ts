@@ -14,6 +14,9 @@ type ClientRow = {
   phone: string | null;
   notes: string | null;
   created_at: string;
+  sms_consent: boolean;
+  sms_consent_source: string | null;
+  marketing_consent: boolean;
 };
 type CountRow = { c: number };
 type JobStatusRow = { status: string; c: number };
@@ -26,7 +29,7 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
   const acct = ctx.accountId;
 
   const { rows: clientRows } = await exec.query<ClientRow>(
-    `SELECT id, name, email, phone, notes, created_at
+    `SELECT id, name, email, phone, notes, created_at, sms_consent, sms_consent_source, marketing_consent
        FROM clients WHERE id = $1 AND account_id = $2`,
     [client_id, acct],
   );
@@ -86,6 +89,12 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
       phone: client.phone,
       notes: client.notes,
       created_at: client.created_at,
+      texts: client.sms_consent
+        ? "agreed"
+        : client.sms_consent_source === "sms_stop" || client.sms_consent_source === "portal_opt_out"
+          ? "opted_out"
+          : "not_agreed",
+      marketing_consent: client.marketing_consent,
     },
     properties: { count: propRows[0]?.c ?? 0 },
     jobs: { total: jobsTotal, by_status: jobsByStatus },

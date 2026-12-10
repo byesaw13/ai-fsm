@@ -162,10 +162,10 @@ describe.skipIf(!enabled)("approval library (ai_fsm_web role)", () => {
     expect((await listApprovals(approver(), "pending")).map((r) => r.id)).toContain(id);
   });
 
-  it("a 200-character summary body still ends the push with the code, within 180 chars", async () => {
-    const { code } = await file(sendTool, { who: "x".repeat(200) });
+  it("a 700-character summary body still ends the push with the code, within 640 chars", async () => {
+    const { code } = await file(sendTool, { who: "x".repeat(700) });
     const body: string = pushed.calls[0].input.body;
-    expect(body.length).toBeLessThanOrEqual(180);
+    expect(body.length).toBeLessThanOrEqual(640);
     expect(body).toMatch(/Code \d{6}$/);
     expect(body.endsWith(` · claude · Code ${code}`)).toBe(true);
     expect(body).toContain("…");

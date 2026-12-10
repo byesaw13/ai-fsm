@@ -72,7 +72,7 @@ const tool: WriteToolModule = {
   name: "delete_payment",
   title: "Delete payment",
   description:
-    "Permanently delete a recorded payment through ai-fsm's payments route (owner only, audit logged); the invoice's paid amount and status recalculate. Refused on a paid or void invoice. " +
+    "Permanently delete a recorded payment (owner only, audit logged); the invoice's paid amount and status recalculate. Refused on a paid or void invoice. " +
     NEEDS_APPROVAL,
   inputShape,
   annotations: DESTRUCTIVE,

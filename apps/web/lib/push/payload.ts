@@ -28,6 +28,8 @@ export const SAFE_PATH_RE = /^\/(?![\/\\])[^\s\\]*$/;
 
 const TITLE_MAX = 80;
 const BODY_MAX = 180;
+/** Approval pushes carry the whole text of a customer message (TASK-273), so they get more room. */
+export const APPROVAL_BODY_MAX = 640;
 
 function clamp(s: string, max: number): string {
   const t = s.trim();
@@ -43,7 +45,7 @@ export function buildPushPayload(input: PushInput): PushMessage {
   const url = input.url && SAFE_PATH_RE.test(input.url) ? input.url : "/";
   const msg: PushMessage = {
     title: clamp(input.title || "Dovetails", TITLE_MAX),
-    body: clamp(input.body ?? "", BODY_MAX),
+    body: clamp(input.body ?? "", input.approvalId ? APPROVAL_BODY_MAX : BODY_MAX),
     tag: (input.tag && input.tag.trim()) || `dovetails-${url}`,
     data: { url },
   };

@@ -11,7 +11,8 @@ import { phoneDigits } from "@/lib/clients/match";
 import { logCommunication, phoneEventLogged } from "@/lib/communications-log";
 import { phoneEventTime } from "@/lib/phone-app/event-key";
 import { detectSmsKeyword, replyForSmsKeyword, type SmsKeyword } from "@/lib/sms/keywords";
-import { SMS_CONSENT_TEXT } from "@/lib/sms/consent";
+import { MARKETING_CONSENT_TEXT, MARKETING_YES_REPLY, SMS_CONSENT_TEXT } from "@/lib/sms/consent";
+import { marketingAskPending } from "@/lib/sms/marketing";
 import {
   appointmentWhen,
   confirmReply,
@@ -120,6 +121,9 @@ async function handleSmsKeyword(opts: {
        SET sms_consent = false,
            sms_consent_at = NOW(),
            sms_consent_source = 'sms_stop',
+           marketing_consent_source = CASE WHEN marketing_consent THEN 'sms_stop' ELSE marketing_consent_source END,
+           marketing_consent_at = CASE WHEN marketing_consent THEN NOW() ELSE marketing_consent_at END,
+           marketing_consent = false,
            preferred_contact = CASE WHEN preferred_contact = 'sms' THEN 'email' ELSE preferred_contact END
        WHERE account_id = $1
          AND (
@@ -338,6 +342,67 @@ export async function POST(req: NextRequest) {
      LIMIT 1`,
     [accountId, phone, `+${phone.replace(/\D/g, "")}`, last10]
   );
+
+  // TASK-273: a bare YES right after we asked the marketing question is a yes
+  // to marketing (only the customer turns it on). Otherwise YES keeps its
+  // meanings below: confirm the next appointment, or re-subscribe.
+  if (existing?.sms_consent && isBareYes(message) && (await marketingAskPending(accountId, existing.id))) {
+    const claimId = await logCommunication({
+      counterpartAddress: phoneDigits(phone),
+      accountId,
+      channel: "sms",
+      direction: "inbound",
+      outcome: "received",
+      clientId: existing.id,
+      bodyPreview: message.slice(0, 1000),
+      externalId: external_id ?? null,
+      occurredAt: phoneEventTime(external_id),
+    });
+    if (external_id && claimId === null) {
+      logger.info("SMS marketing YES duplicate ignored (claim)", { traceId, external_id });
+      return NextResponse.json({ duplicate: true });
+    }
+    await query(
+      `UPDATE clients
+          SET marketing_consent = true, marketing_consent_at = now(), marketing_consent_source = 'sms_yes',
+              marketing_consent_text = $3, updated_at = now()
+        WHERE id = $1 AND account_id = $2`,
+      [existing.id, accountId, MARKETING_CONSENT_TEXT]
+    );
+    let autoReplied = false;
+    if (isSmsGatewayConfigured()) {
+      const sendResult = await sendSmsViaGateway({ phone, message: MARKETING_YES_REPLY });
+      autoReplied = sendResult.ok;
+      if (sendResult.ok) {
+        await logOutboundSms({
+          phone,
+          accountId,
+          clientId: existing.id,
+          bodyPreview: MARKETING_YES_REPLY,
+          outcome: "sent",
+          externalId: sendResult.messageId,
+          isAutomated: true,
+        });
+      }
+    }
+    return NextResponse.json({
+      keyword: "yes",
+      client_id: existing.id,
+      job_id: null,
+      message_type: "marketing_opt_in",
+      confidence: "high",
+      is_new_client: false,
+      client_name: existing.name,
+      estimate_to_confirm: null,
+      needs_review: false,
+      auto_replied: autoReplied,
+      notification: {
+        title: `✅ Agreed to marketing: ${existing.name}`,
+        body: [`📞 ${phone}`, MARKETING_YES_REPLY].join("\n"),
+      },
+      reply: MARKETING_YES_REPLY,
+    });
+  }
 
   // Reply YES confirms the next appointment when they are already subscribed.
   // A bare YES from someone who opted out stays a START (re-subscribe).

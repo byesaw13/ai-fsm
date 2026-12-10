@@ -41,7 +41,7 @@ const tool: WriteToolModule = {
   name: "create_invoice",
   title: "Create invoice",
   description:
-    "Create a draft invoice for a customer with its lines, through ai-fsm's invoices route (totals computed there, audit logged). It stays a draft: nothing goes to the customer.",
+    "Create a draft invoice for a customer with its lines (totals computed, audit logged). It stays a draft: nothing goes to the customer.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["POST /api/v1/invoices", INVOICE_GET],

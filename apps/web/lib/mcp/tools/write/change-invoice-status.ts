@@ -39,7 +39,7 @@ const tool: WriteToolModule = {
   name: "change_invoice_status",
   title: "Change invoice status",
   description:
-    "Move an invoice to another status through ai-fsm's transition route (allowed moves enforced there, audit logged): reopen a sent invoice to draft for corrections, move between sent, partial and overdue, or void (final). A draft is never moved to sent, partial or overdue here, because that can start automatic payment reminders: use send_invoice. Paid/partial normally come from record_payment.",
+    "Move an invoice to another status (allowed moves enforced, audit logged): reopen a sent invoice to draft for corrections, move between sent, partial and overdue, or void (final). A draft is never moved to sent, partial or overdue here, because that can start automatic payment reminders: use send_invoice. Paid/partial normally come from record_payment.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["POST /api/v1/invoices/:id/transition", INVOICE_GET],

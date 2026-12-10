@@ -22,7 +22,7 @@ const tool: WriteToolModule = {
   name: "link_expenses_to_invoice",
   title: "Link receipts to a job invoice",
   description:
-    "Attach material expenses (receipts) to the draft invoice's job and bill them as material lines, through ai-fsm's link-expenses route. Refused for non-material expenses, another job's or customer's, or ones already billed.",
+    "Attach material expenses (receipts) to the draft invoice's job and bill them as material lines. Refused for non-material expenses, another job's or customer's, or ones already billed.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["POST /api/v1/invoices/:id/link-expenses"],

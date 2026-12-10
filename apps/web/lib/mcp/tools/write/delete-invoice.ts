@@ -41,7 +41,7 @@ const tool: WriteToolModule = {
   name: "delete_invoice",
   title: "Delete invoice",
   description:
-    "Permanently delete an invoice and its lines through ai-fsm's invoice route (owner only, audit logged). Only for wrong or test invoices with no payments; otherwise void it with change_invoice_status. " +
+    "Permanently delete an invoice and its lines (owner only, audit logged). Only for wrong or test invoices with no payments; otherwise void it with change_invoice_status. " +
     NEEDS_APPROVAL,
   inputShape,
   annotations: DESTRUCTIVE,

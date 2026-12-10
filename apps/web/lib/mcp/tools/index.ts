@@ -99,6 +99,8 @@ import deleteJob from "./write/delete-job";
 import deleteClient from "./write/delete-client";
 import getVehicleHistory from "./get-vehicle-history";
 import reassignVisit from "./write/reassign-visit";
+import replyToCustomer from "./write/reply-to-customer";
+import sendBillingText from "./write/send-billing-text";
 
 /** Read-only tools: run in a read-only, RLS-scoped transaction (or, with `routes`, through GET /api/v1). */
 export const readTools: ToolModule[] = [
@@ -205,6 +207,8 @@ export const writeTools: WriteToolModule[] = [
   deleteJob,
   deleteClient,
   reassignVisit,
+  replyToCustomer,
+  sendBillingText,
 ];
 
 /** Push tools: reach owner users only (never a customer); DovetailsOS only. */

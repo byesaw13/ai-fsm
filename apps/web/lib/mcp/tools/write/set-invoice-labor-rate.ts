@@ -25,7 +25,7 @@ const tool: WriteToolModule = {
   name: "set_invoice_labor_rate",
   title: "Set how labor is billed",
   description:
-    "Set the draft job invoice's labor line by mode (hourly from tracked time, a price-book task, or a flat fee), through ai-fsm's labor-rate route. Replaces the existing labor line.",
+    "Set the draft job invoice's labor line by mode (hourly from tracked time, a price-book task, or a flat fee). Replaces the existing labor line.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["POST /api/v1/invoices/:id/labor-rate"],

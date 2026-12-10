@@ -42,7 +42,11 @@ A client is a person or household relationship Dovetails serves or bills.
 Owns:
 
 - Name and contact details.
-- Communication preferences.
+- Communication preferences, and two separate consents: service texts
+  (`sms_consent`, needed for any text, cleared by STOP) and marketing
+  (`marketing_consent`: offers and seasonal reminders, off until the customer
+  turns it on in the portal or replies YES to our question; STOP clears it).
+  Staff and Claude can never turn marketing on.
 - Portal/contact access where implemented.
 - An optional main property and an optional primary service relationship to
   one or more properties.

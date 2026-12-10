@@ -21,7 +21,7 @@ const tool: WriteToolModule = {
   name: "create_progress_invoice",
   title: "Create progress invoice",
   description:
-    "Create a draft progress invoice for a long job with an approved estimate, through ai-fsm's progress-invoice route. The amount is capped at what is left after deposits and earlier progress invoices; the final invoice credits it. Nothing goes to the customer.",
+    "Create a draft progress invoice for a long job with an approved estimate. The amount is capped at what is left after deposits and earlier progress invoices; the final invoice credits it. Nothing goes to the customer.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["POST /api/v1/jobs/:id/progress-invoice", INVOICE_GET],

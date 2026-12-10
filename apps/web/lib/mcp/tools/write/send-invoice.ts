@@ -63,7 +63,7 @@ const tool: WriteToolModule = {
   name: "send_invoice",
   title: "Send invoice to the customer",
   description:
-    "Email (and/or text, if they opted in to texts) the invoice with its pay link to the customer through ai-fsm's send route; a draft becomes sent. A paid invoice sends a receipt; void cannot be sent. " +
+    "Email (and/or text, if they opted in to texts) the invoice with its pay link to the customer; a draft becomes sent. A paid invoice sends a receipt; void cannot be sent. " +
     NEEDS_APPROVAL,
   inputShape,
   annotations: DESTRUCTIVE,

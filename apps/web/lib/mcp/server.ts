@@ -84,7 +84,8 @@ export function createMcpServer(session: Session): McpServer {
           else if (tool.kind === "write" || tool.kind === "push") result = await tool.run(session, args);
           else if (tool.routes) result = await tool.run(NO_DB, session, args);
           else result = await withReadOnlySession(session, (exec) => tool.run(exec, session, args));
-          return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
+          // Compact JSON: indentation only costs the model tokens.
+          return { content: [{ type: "text" as const, text: JSON.stringify(result) }] };
         } catch (err) {
           const body = toolErrorBody(err, session.traceId);
           if (!(err instanceof ToolUserError)) {

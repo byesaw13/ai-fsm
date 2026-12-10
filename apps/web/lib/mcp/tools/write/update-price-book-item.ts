@@ -89,7 +89,7 @@ const tool: WriteToolModule = {
   name: "update_price_book_item",
   title: "Update price-book service",
   description:
-    "Change a service in the price book (name, descriptions, price range and defaults, labor hours, active) through ai-fsm's price-book route, which validates it and writes the audit log. " +
+    "Change a service in the price book (name, descriptions, price range and defaults, labor hours, active) (validated and audit logged). " +
     NEEDS_APPROVAL,
   inputShape,
   annotations: DESTRUCTIVE,

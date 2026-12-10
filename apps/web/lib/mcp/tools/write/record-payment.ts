@@ -37,7 +37,7 @@ const tool: WriteToolModule = {
   name: "record_payment",
   title: "Record payment",
   description:
-    "Record money received on a sent, partial or overdue invoice through ai-fsm's payments route; the invoice's paid amount and status update (fully paid closes the job). Refused over the balance or as a duplicate within 60 seconds.",
+    "Record money received on a sent, partial or overdue invoice; the invoice's paid amount and status update (fully paid closes the job). Refused over the balance or as a duplicate within 60 seconds.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["POST /api/v1/invoices/:id/payments"],

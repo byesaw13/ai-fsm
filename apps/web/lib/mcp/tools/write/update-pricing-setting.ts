@@ -83,7 +83,7 @@ const tool: WriteToolModule = {
   name: "update_pricing_setting",
   title: "Update pricing settings",
   description:
-    "Change one or more business pricing settings (labor cost and bill rates, minimum fee, day rates, margin floor, handling and card fee) through ai-fsm's pricing settings route. Fields left out stay as they are. Affects every estimate priced afterwards. " +
+    "Change one or more business pricing settings (labor cost and bill rates, minimum fee, day rates, margin floor, handling and card fee). Fields left out stay as they are. Affects every estimate priced afterwards. " +
     NEEDS_APPROVAL,
   inputShape,
   annotations: DESTRUCTIVE,

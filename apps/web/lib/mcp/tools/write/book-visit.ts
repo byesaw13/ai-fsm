@@ -38,7 +38,7 @@ const tool: WriteToolModule = {
   name: "book_visit",
   title: "Book a visit",
   description:
-    "Schedule a visit on a job (a work day, or a sales_walkthrough) through ai-fsm's visit route, which checks overlaps and job state and writes the audit log. The visit is held: no confirmation, reminder or other message goes to the customer until the owner presses Confirm & notify customer on the visit in ai-fsm.",
+    "Schedule a visit on a job (a work day, or a sales_walkthrough), which checks overlaps and job state and writes the audit log. The visit is held: no confirmation, reminder or other message goes to the customer until the owner presses Confirm & notify customer on the visit in ai-fsm.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["POST /api/v1/jobs/:id/visits"],

@@ -25,7 +25,7 @@ const tool: WriteToolModule = {
   name: "add_labor_from_time",
   title: "Add labor to invoice from tracked time",
   description:
-    "Set a draft job invoice's labor line from the job's tracked work time (rounded to quarter hours at the account's billing rate), through ai-fsm's labor-from-time route. Replaces the existing labor line if there is one.",
+    "Set a draft job invoice's labor line from the job's tracked work time (rounded to quarter hours at the account's billing rate). Replaces the existing labor line if there is one.",
   inputShape,
   annotations: DESTRUCTIVE,
   routes: ["POST /api/v1/invoices/:id/labor-from-time"],
