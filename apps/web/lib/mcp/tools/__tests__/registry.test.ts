@@ -29,6 +29,7 @@ const EXPECTED = [
   "get_work_order",
   "list_change_orders",
   "search_everything",
+  "get_vehicle_history",
   "list_approval_requests",
   "get_approval_status",
   "list_commitments",
@@ -106,12 +107,13 @@ const EXPECTED_WRITE = [
   "send_customer_report",
   "delete_job",
   "delete_client",
+  "reassign_visit",
 ];
 
 const EXPECTED_PUSH = ["notify_owner"];
 
 describe("tool registry", () => {
-  it("exposes exactly the thirty-four read tools, sixty-three write tools and notify_owner", () => {
+  it("exposes exactly the thirty-five read tools, sixty-four write tools and notify_owner", () => {
     expect(readTools.map((t) => t.name).sort()).toEqual([...EXPECTED].sort());
     expect(writeTools.map((t) => t.name).sort()).toEqual([...EXPECTED_WRITE].sort());
     expect(pushTools.map((t) => t.name)).toEqual(EXPECTED_PUSH);
