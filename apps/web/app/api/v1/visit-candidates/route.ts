@@ -162,7 +162,8 @@ export const POST = withAuth(async (request: NextRequest, session: AuthSession) 
         `UPDATE properties
          SET latitude = $1, longitude = $2, coordinate_source = 'manual',
              coordinate_confidence = 'manual', coordinate_updated_at = now(), updated_at = now()
-         WHERE id = $3 AND account_id = $4 AND latitude IS NULL`,
+         WHERE id = $3 AND account_id = $4
+           AND (latitude IS NULL OR coordinate_source = 'geocoded')`,
         [d.latitude, d.longitude, d.property_id, session.accountId],
       );
     }

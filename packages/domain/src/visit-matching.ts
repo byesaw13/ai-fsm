@@ -152,6 +152,7 @@ export function shouldEnsureFieldDayVisit(opts: {
 
 export type CoordRelearnDecision =
   | { relearn: true; reason: "missing"; distanceMeters: null }
+  | { relearn: true; reason: "geocoded"; distanceMeters: null }
   | { relearn: true; reason: "far"; distanceMeters: number }
   | { relearn: false; reason: "keep"; distanceMeters: number | null }
   | { relearn: false; reason: "no_stop_coords"; distanceMeters: null };
@@ -165,6 +166,8 @@ export function shouldRelearnPropertyCoords(opts: {
   storedLongitude: number | null | undefined;
   stopLatitude: number | null | undefined;
   stopLongitude: number | null | undefined;
+  /** properties.coordinate_source; a map-lookup point always yields to a confirmed stop. */
+  storedSource?: string | null;
   relearnMeters?: number;
 }): CoordRelearnDecision {
   if (opts.stopLatitude == null || opts.stopLongitude == null) {
@@ -172,6 +175,9 @@ export function shouldRelearnPropertyCoords(opts: {
   }
   if (opts.storedLatitude == null || opts.storedLongitude == null) {
     return { relearn: true, reason: "missing", distanceMeters: null };
+  }
+  if (opts.storedSource === "geocoded") {
+    return { relearn: true, reason: "geocoded", distanceMeters: null };
   }
   const distanceMeters = haversineMeters(
     { latitude: opts.storedLatitude, longitude: opts.storedLongitude },

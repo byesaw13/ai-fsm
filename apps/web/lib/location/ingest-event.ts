@@ -39,6 +39,7 @@ import {
   locationEventDropReason,
   shouldStartCompanyDayOnEvent,
 } from "@/lib/my-day/van-start-day";
+import { claimStartDayPrompt, type StartDayPush } from "@/lib/my-day/start-day-prompt";
 import { formatBusinessYmd } from "@/lib/time/business-tz";
 
 /** JSON map of HA person/device id → users.id (thin multi-tech stamp identity). */
@@ -198,6 +199,8 @@ export async function ingestLocationEvent(
   let mutOpenKind: string | null = null;
   let mutClosed = false;
   let segmentId: string | null = null;
+  let connectUserId: string | null = null;
+  let startDayPush: StartDayPush | null = null;
   let arrivalPrompt: ArrivalPromptPayload | null = null;
   try {
     await client.query("BEGIN");
@@ -251,7 +254,7 @@ export async function ingestLocationEvent(
     // mileage session when last odometer is known. Skip (don't crash ingest)
     // when the HA person cannot be mapped. Disconnect never closes the day.
     if (shouldStartCompanyDayOnEvent(data.kind)) {
-      const connectUserId = resolveLocationPersonUserId(
+      connectUserId = resolveLocationPersonUserId(
         data.person ?? data.device_id ?? null,
         loadLocationPersonMap(),
       );
@@ -265,9 +268,20 @@ export async function ingestLocationEvent(
             vehicleId: resolvedVehicleId,
             sessionDate: formatBusinessYmd(occurredAt),
           });
+          // First truck connect of the day → one "Start your day" push, sent
+          // after commit (Home Assistant used to send it; see start-day-prompt).
+          if (resolvedVehicleId) {
+            startDayPush = await claimStartDayPrompt(client, {
+              accountId,
+              userId: connectUserId,
+              vehicleId: resolvedVehicleId,
+              today: formatBusinessYmd(occurredAt),
+            });
+          }
           await client.query("RELEASE SAVEPOINT van_start_day");
         } catch (err) {
           await client.query("ROLLBACK TO SAVEPOINT van_start_day");
+          startDayPush = null;
           logger.error("location ingest: van start-day failed", err as Error, { traceId });
         }
       }
@@ -609,6 +623,11 @@ export async function ingestLocationEvent(
     return NextResponse.json({ error: "Failed to record location event" }, { status: 500 });
   } finally {
     client.release();
+  }
+
+  if (startDayPush && connectUserId) {
+    // sendPushToUser never throws.
+    await sendPushToUser(accountId, connectUserId, startDayPush);
   }
 
   logger.info("location event ingested", {

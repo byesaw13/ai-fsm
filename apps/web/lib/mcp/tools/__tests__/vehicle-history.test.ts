@@ -7,6 +7,11 @@ describe("addressKey", () => {
     expect(addressKey("49 Irving")).toBe("49 irving");
   });
 
+  it("finds the street behind a business name in a stop label", () => {
+    expect(addressKey("The Home Depot, 1111 South Willow Street, Manchester")).toBe("1111 willow");
+    expect(addressKey("Lowe's, Route 3, Hooksett")).toBeNull();
+  });
+
   it("skips a direction word and handles ranges and unit marks", () => {
     expect(addressKey("1111 S Willow St, Manchester, NH 03103, USA")).toBe("1111 willow");
     expect(addressKey("12 Londonderry Tpke, Hooksett, NH")).toBe("12 londonderry");
