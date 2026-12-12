@@ -55,8 +55,13 @@ const SUFFIXES = new Set([
  * geocoded street addresses, so house number and street name still match them.
  */
 export function addressKey(address: string | null | undefined): string | null {
-  const street = (address ?? "").split(",")[0].toLowerCase().replace(/[.#]/g, " ");
-  const m = /^\s*(\d+[a-z]?)(?:\s*-\s*\d+[a-z]?)?\s+(.*)$/.exec(street);
+  // Stop labels can lead with a business name ("Home Depot, 1000 S Willow St,
+  // Manchester"), so use the first comma part that starts with a house number.
+  let m: RegExpExecArray | null = null;
+  for (const part of (address ?? "").split(",")) {
+    m = /^\s*(\d+[a-z]?)(?:\s*-\s*\d+[a-z]?)?\s+(.*)$/.exec(part.toLowerCase().replace(/[.#]/g, " "));
+    if (m) break;
+  }
   if (!m) return null;
   // The whole street name, without direction, suffix or unit words, so
   // "12 Old Coach Rd" and "12 Old Derry Rd" stay apart.

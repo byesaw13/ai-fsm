@@ -10,6 +10,7 @@ import { alertIfSmsGatewayStale } from "./sms/health.js";
 import { runVehicleMaintenanceReminders } from "./vehicle-maintenance-reminder.js";
 import { processCaptures } from "./process-captures.js";
 import { maybeRunGmailSync } from "./gmail-sync.js";
+import { maybeRunPlaceSync } from "./place-sync.js";
 import { logger } from "./logger.js";
 
 const pollMs = Number(process.env.WORKER_POLL_MS ?? "30000");
@@ -108,6 +109,7 @@ async function run() {
   async function tick() {
     // Fire and forget: a slow Gmail sync must not hold up the other jobs.
     void maybeRunGmailSync();
+    void maybeRunPlaceSync();
     try {
       await runPollIteration(client);
     } catch (err) {

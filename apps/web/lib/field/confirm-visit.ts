@@ -58,8 +58,9 @@ export async function learnPropertyCoordsFromSegment(
     prop_lng: number | null;
     stop_lat: number | null;
     stop_lng: number | null;
+    prop_source: string | null;
   }>(
-    `SELECT p.latitude AS prop_lat, p.longitude AS prop_lng,
+    `SELECT p.latitude AS prop_lat, p.longitude AS prop_lng, p.coordinate_source AS prop_source,
             s.latitude AS stop_lat, s.longitude AS stop_lng
      FROM properties p
      JOIN location_segments s ON s.id = $3 AND s.account_id = $2
@@ -74,6 +75,7 @@ export async function learnPropertyCoordsFromSegment(
     storedLongitude: row.prop_lng,
     stopLatitude: row.stop_lat,
     stopLongitude: row.stop_lng,
+    storedSource: row.prop_source,
   });
   if (!decision.relearn) {
     return { updated: false, reason: decision.reason };

@@ -258,6 +258,7 @@ closed in tests; owner-flow AC still open.
 | TASK-273 | [Texting customers and marketing consent from chat](TASK-273-texting-and-marketing-consent.md) | 005 | In Progress |
 | TASK-274 | [Link sent or paid invoices to their job from chat; void invoices never count as owed](TASK-274-invoice-job-links-and-void-balance.md) | 005 | In Progress |
 | TASK-275 | [Texts and forms make requests, not jobs](TASK-275-intake-makes-requests-not-jobs.md) | 001 | In Progress |
+| TASK-276 | [Truck tracker finds customers and stores, and says "start your day" again](TASK-276-truck-tracker-places-and-start-day.md) | 007 | In Progress |
 | TASK-182 | [On approval, request the deposit and start scheduling](../archive/backlog-done/TASK-182-deposit-request-scheduling.md) | 002 | Done |
 | TASK-001 | Vehicle Mileage Sessions | 001 | Done |
 | TASK-002 | Vehicle Session Recovery | 001 | Done |

@@ -31,6 +31,10 @@ TASK-266 (hourly repair) also sits under the floor on the platform row. Migratio
 
 TASK-267 (full connector access and approvals) also sits under the floor on the platform row. It adds approval requests for risky MCP tools (`customer_send`, `pricing`, `delete`), an approvals screen, per-tool client filtering in `lib/mcp`, and invoice, payment, expense and commitment tools. No step on the job path changes, except that a risky tool no longer calls its route directly: the approval executor does, after the owner approves. Phase 1 is live (2026-12-09). The brains (phase 2 on) live outside this repo, in `dovetails-brains` and Claude scheduled tasks, and reach ai-fsm only through `/api/mcp`. It is In Progress in the backlog index and has a `work-items.json` row until it is Done.
 
+## Owner map for TASK-276
+
+TASK-276 (truck tracker places and start-day push) sits on the Visit bubble: it changes how a stop becomes a visit. The visit step still works the same way, so its "there" text is unchanged. It adds `lib/places` (OpenStreetMap lookups and the place sync), `POST /api/internal/place-sync` called by the worker job `services/worker/src/place-sync.ts`, and `lib/my-day/start-day-prompt.ts` called from location ingest.
+
 ## Unused code
 
 Do not delete a source file because it looks unused.

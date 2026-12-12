@@ -181,6 +181,17 @@ describe("shouldEnsureFieldDayVisit", () => {
 });
 
 describe("shouldRelearnPropertyCoords", () => {
+  it("a confirmed stop always replaces a map-lookup point, even a close one", () => {
+    const d = shouldRelearnPropertyCoords({
+      storedLatitude: 42.97,
+      storedLongitude: -71.45,
+      stopLatitude: 42.9701,
+      stopLongitude: -71.4501,
+      storedSource: "geocoded",
+    });
+    expect(d).toEqual({ relearn: true, reason: "geocoded", distanceMeters: null });
+  });
+
   it("bootstraps when property has no coords", () => {
     const d = shouldRelearnPropertyCoords({
       storedLatitude: null,

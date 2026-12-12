@@ -313,3 +313,14 @@ and "Automations" (no full restart needed).
 > build, so the app must be deployed from `main` (slices 1–2) for the endpoint to
 > exist. The shared secret is `LOCATION_INTERNAL_KEY` in the FSM env, mirrored as
 > `fsm_location_internal_key` in HA `secrets.yaml`.
+
+## Place lookups and the start-day push (TASK-276, 2026-12)
+
+The Dovetails Phone app now sends truck connects and GPS. The Home Assistant truck automations (RAM/GMC connect, GPS points, geocode, start-day prompt) are switched off. Two of their jobs now run in the app:
+
+- **Start-day push.** Location ingest claims one push per business day on the first `vehicle_connect` of a known vehicle (`business_days.start_prompted_at`) and sends it after commit. `/api/internal/start-day-prompt` is kept for Home Assistant but is no longer called.
+- **Addresses and business names.** The worker calls `POST /api/internal/place-sync` once a minute. It:
+  - looks up a map point for properties with no point (Nominatim, house-level only, `coordinate_source = 'geocoded'`);
+  - looks up the street address and nearby business for each stop of 3+ minutes (Nominatim reverse, then Overpass within 120 m).
+
+  Results are stored, so nothing is asked twice. Home, zone and private stops are never sent out. A confirmed visit always replaces a map point. To switch to Google, replace `apps/web/lib/places/osm.ts`.
