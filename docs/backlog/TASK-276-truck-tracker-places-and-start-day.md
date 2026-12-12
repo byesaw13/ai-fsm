@@ -21,7 +21,7 @@ Owner request (2026-12-12): "when I used to connect to my truck it would alert m
 Scope:
 - Start-day push from the phone path:
   - On the first truck connect of the business day (a known vehicle, mapped person), send one push.
-  - If the day's mileage log was opened from the last odometer: "Day started … mileage starts at N. Tap to fix it." Otherwise: "Start your day? … Tap to enter the truck mileage."
+  - If the day's mileage log was opened from the last odometer: "Day started … mileage started at N (the last reading)." Otherwise: "Start your day? … Tap to enter the truck mileage." There is no screen to correct an open day's starting odometer yet, so the first message does not offer one (follow-up).
   - Claimed once a day with `business_days.start_prompted_at`. The weekend switch is respected. Sent after the ingest transaction commits.
 - Customer map points (OpenStreetMap Nominatim):
   - Properties with no point are looked up from their address, as are map-looked-up properties whose address changed since.
@@ -43,7 +43,8 @@ Not in scope (next, to be planned with the owner):
 - confirming the day in plain words in the app and through the connector;
 - a search box for any customer, job or place on each stop;
 - a tool to record or fix a visit's actual time;
-- the UTC `session_date` on visit start.
+- the UTC `session_date` on visit start;
+- a way to correct an open day's starting odometer (none exists; the wizard only starts sessions and the session PATCH only sets the end).
 
 Tests:
 - `lib/places/osm.test.ts` (house-level only, structured then free text, rate limit, business pick, Overpass fallback);

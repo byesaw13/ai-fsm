@@ -10,7 +10,7 @@ describe("startDayPushMessage", () => {
   it("shows the mileage the day started at when it was filled in", () => {
     expect(startDayPushMessage({ vehicleName: "Ram", startOdometer: 84512 })).toEqual({
       title: "Day started",
-      body: "Ram connected. You're clocked in and mileage starts at 84,512. Tap to fix it.",
+      body: "Ram connected. You're clocked in and mileage started at 84,512 (the last reading).",
     });
   });
   it("asks for the mileage when it is not known", () => {
@@ -48,7 +48,7 @@ describe("claimStartDayPrompt", () => {
     ]);
     expect(await claimStartDayPrompt(client, args)).toEqual({
       title: "Day started",
-      body: "Ram connected. You're clocked in and mileage starts at 84,512. Tap to fix it.",
+      body: "Ram connected. You're clocked in and mileage started at 84,512 (the last reading).",
       url: "/app/my-work",
       tag: "start-day-2026-12-11",
     });

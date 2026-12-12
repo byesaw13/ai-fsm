@@ -20,7 +20,7 @@ export function startDayPushMessage(input: {
   if (input.startOdometer != null) {
     return {
       title: "Day started",
-      body: `${truck} connected. You're clocked in and mileage starts at ${input.startOdometer.toLocaleString("en-US")}. Tap to fix it.`,
+      body: `${truck} connected. You're clocked in and mileage started at ${input.startOdometer.toLocaleString("en-US")} (the last reading).`,
     };
   }
   return {
