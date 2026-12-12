@@ -4,6 +4,7 @@ import { withRole } from "@/lib/auth/middleware";
 import { getPool } from "@/lib/db";
 import { logger } from "@/lib/logger";
 import { recordStatusChange } from "../../../../../../lib/status-history";
+import { ensureBookingRequestJob } from "../../../../../../lib/intake/records";
 
 export const dynamic = "force-dynamic";
 
@@ -74,15 +75,21 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
       return NextResponse.json({ error: { code: "CONFLICT", message: "A visit is already linked to this booking request", traceId: session.traceId } }, { status: 409 });
     }
 
-    // Ensure there's a job to attach the visit to
-    if (!br.job_id) {
+    const dateStr: string | null = parsed.data.preferred_date ?? br.preferred_date ?? null;
+    if (!dateStr) {
       await client.query("ROLLBACK");
-      return NextResponse.json({ error: { code: "CONFLICT", message: "No job linked to this booking request", traceId: session.traceId } }, { status: 409 });
+      return NextResponse.json({ error: { code: "VALIDATION_ERROR", message: "Pick a day for the site visit", traceId: session.traceId } }, { status: 422 });
     }
+
+    // TASK-275: requests arrive without a job; booking the site visit makes it.
+    const jobId: string = br.job_id ?? (await ensureBookingRequestJob(client, br, {
+      accountId: session.accountId,
+      userId: session.userId,
+    })).jobId!;
 
     const { rows: jobRows } = await client.query(
       `SELECT status FROM jobs WHERE id = $1 AND account_id = $2 FOR UPDATE`,
-      [br.job_id, session.accountId]
+      [jobId, session.accountId]
     );
     const jobStatus = jobRows[0]?.status ?? null;
     if (!jobStatus) {
@@ -99,7 +106,7 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
     const { rows: activeSiteVisits } = await client.query<{ count: string }>(
       `SELECT COUNT(*) AS count FROM visits
        WHERE job_id = $1 AND visit_type = 'site_visit' AND status IN ('scheduled','arrived','in_progress')`,
-      [br.job_id]
+      [jobId]
     );
     if (parseInt(activeSiteVisits[0]?.count ?? "0", 10) > 0) {
       await client.query("ROLLBACK");
@@ -107,7 +114,6 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
     }
 
     // Build visit window from preferred date/time
-    const dateStr = parsed.data.preferred_date ?? br.preferred_date;
     const slot    = parsed.data.preferred_time_slot ?? br.preferred_time_slot ?? "morning";
     const startHourMap: Record<string, number> = { morning: 9, afternoon: 13, evening: 16 };
     const startHour = startHourMap[slot] ?? 9;
@@ -124,7 +130,7 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
        RETURNING id`,
       [
         session.accountId,
-        br.job_id,
+        jobId,
         visitStart.toISOString(),
         visitEnd.toISOString(),
         br.access_notes || null,

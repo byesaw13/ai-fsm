@@ -69,6 +69,25 @@ export async function getClientContext(
   return { openEstimates, recentJobs, recentMessages };
 }
 
+/**
+ * An unknown number's earlier texts (TASK-275): a vague first text is logged
+ * without a client, so the next one can still read as a thread.
+ */
+export async function getNumberContext(
+  accountId: string,
+  counterpartDigits: string
+): Promise<ClientContext> {
+  const recentMessages = await query<ClientContextMessage>(
+    `SELECT direction, body_preview, created_at
+     FROM communications_log
+     WHERE account_id = $1 AND client_id IS NULL AND counterpart_address = $2
+     ORDER BY created_at DESC
+     LIMIT 10`,
+    [accountId, counterpartDigits]
+  );
+  return { openEstimates: [], recentJobs: [], recentMessages };
+}
+
 /** Render the context into compact text for the Claude prompt. */
 export function renderContextForPrompt(ctx: ClientContext): string {
   if (

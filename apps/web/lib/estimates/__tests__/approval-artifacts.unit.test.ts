@@ -265,6 +265,8 @@ describe("createJobFromEstimate", () => {
       { rows: [], rowCount: 1 },
       // backfill deposit job_id
       { rows: [], rowCount: 0 },
+      // TASK-275: link the request to its new job
+      { rows: [], rowCount: 1 },
       // promoteOrCreateWorkOrderFromEstimate
       { rows: [], rowCount: 0 }, // no existing WO
       {
@@ -297,6 +299,12 @@ describe("createJobFromEstimate", () => {
     );
     expect(insertCall).toBeDefined();
     expect(jobInsertValues(insertCall!)).toMatchObject({ booking_request_id: "br-1", pricing_mode: "flat_rate" });
+
+    // TASK-275: the request had no job; it is linked to the new one.
+    const linkCall = (client.query as ReturnType<typeof vi.fn>).mock.calls.find(
+      (call: unknown[]) => typeof call[0] === "string" && (call[0] as string).includes("UPDATE booking_requests SET job_id")
+    );
+    expect(linkCall?.[1]).toEqual(["new-job-1", "br-1", "acct-1"]);
   });
 
   it("does not silently merge onto an open job at the house", async () => {

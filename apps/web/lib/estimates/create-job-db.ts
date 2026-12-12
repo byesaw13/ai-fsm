@@ -323,6 +323,14 @@ export async function createJobFromEstimate({
     estimateId,
   ]);
   await backfillDepositJobId(client, accountId, estimateId, jobId);
+  // TASK-275: the request this estimate came from had no job until now.
+  if (est.booking_request_id) {
+    await client.query(
+      `UPDATE booking_requests SET job_id = $1, updated_at = now()
+        WHERE id = $2 AND account_id = $3 AND job_id IS NULL`,
+      [jobId, est.booking_request_id, accountId]
+    );
+  }
 
   const wo = await promoteOrCreateWorkOrderFromEstimate({
     client,

@@ -36,7 +36,7 @@ export const BRANCHES: MapNode[] = [
     kind: "branch",
     step: 1,
     intended: "The message a homeowner or agent sends before anything is scheduled.",
-    built: "The public form stores that message. It does not create a customer, a property, an estimate, or a job. There is no place to attach photos.",
+    built: "The public form, the customer portal, a lead you or Claude log, and a text that clearly asks for work all store the request and file the customer (and the property when there is an address). None of them makes a job: booking the site visit, approving an estimate or pressing Create Job makes it. A text that only asks a question, or that the app is unsure about, makes no request. There is no place to attach photos.",
     records: [{ name: "booking_requests", holds: "Category, description, contact, address, and whether they agreed to texts." }],
     screenHref: "/app/requests",
     screenLabel: "Open Requests",
@@ -47,7 +47,7 @@ export const BRANCHES: MapNode[] = [
     kind: "branch",
     step: 2,
     intended: "Who we talk to, how they want to be reached, and who can open the customer page.",
-    built: "Accepting a request creates the customer. The screen says Customers. The customer can later change phone and email from a link, with no password. With the Dovetails Phone app on the business phone, calls and texts with a customer's number land on their page, and a missed call stays in Call back until you call or text them. A text about a job that is already open goes on that job; a new draft job is made only when the customer has no open job, and a text the app is unsure about never makes one. A text the phone sends again (for example after the app moves to a new phone) is logged once.",
+    built: "Accepting a request creates the customer. The screen says Customers. The customer can later change phone and email from a link, with no password. With the Dovetails Phone app on the business phone, calls and texts with a customer's number land on their page, and a missed call stays in Call back until you call or text them. A text about a job or request that is already open goes on it; a text that clearly asks for new work makes a request (never a job), and a text the app is unsure about makes nothing — from an unknown number it does not even make a customer. A text the phone sends again (for example after the app moves to a new phone) is logged once.",
     records: [
       { name: "clients", holds: "Name, phone, email, preferred contact, and text consent." },
       { name: "communications_log", holds: "Every text and call with the customer: when, which way, and how it ended." },

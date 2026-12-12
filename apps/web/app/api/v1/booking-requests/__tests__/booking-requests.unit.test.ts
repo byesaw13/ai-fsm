@@ -51,7 +51,7 @@ beforeEach(() => {
 // 4) UPDATE RETURNING *, 5) optional status_history INSERT, 6) COMMIT/ROLLBACK
 
 describe("PATCH /api/v1/booking-requests/[id]", () => {
-  it("quick lead POST creates linked pipeline records", async () => {
+  it("quick lead POST files the customer and the request, but no job (TASK-275)", async () => {
     mockClientQuery
       .mockResolvedValueOnce({ rows: [] }) // BEGIN
       .mockResolvedValueOnce({ rows: [] }) // set_config
@@ -59,7 +59,6 @@ describe("PATCH /api/v1/booking-requests/[id]", () => {
       .mockResolvedValueOnce({ rows: [{ id: CLIENT_ID }] }) // INSERT client
       .mockResolvedValueOnce({ rows: [] }) // SELECT property
       .mockResolvedValueOnce({ rows: [{ id: PROPERTY_ID }] }) // INSERT property
-      .mockResolvedValueOnce({ rows: [{ id: JOB_ID }] }) // INSERT job
       .mockResolvedValueOnce({ rows: [{ id: REQUEST_ID }] }) // INSERT booking_request
       .mockResolvedValueOnce({ rows: [] }) // SELECT duplicates
       .mockResolvedValueOnce({ rows: [] }); // COMMIT
@@ -79,13 +78,13 @@ describe("PATCH /api/v1/booking-requests/[id]", () => {
       id: REQUEST_ID,
       clientId: CLIENT_ID,
       propertyId: PROPERTY_ID,
-      jobId: JOB_ID,
+      jobId: null,
     });
 
     const sql = mockClientQuery.mock.calls.map((call) => String(call[0])).join("\n");
     expect(sql).toContain("INSERT INTO clients");
     expect(sql).toContain("INSERT INTO properties");
-    expect(sql).toContain("INSERT INTO jobs");
+    expect(sql).not.toContain("INSERT INTO jobs");
     expect(sql).toContain("INSERT INTO booking_requests");
 
     const bookingInsert = mockClientQuery.mock.calls.find((call) =>
@@ -93,7 +92,7 @@ describe("PATCH /api/v1/booking-requests/[id]", () => {
     );
     expect(bookingInsert?.[1]?.[1]).toBe(CLIENT_ID);
     expect(bookingInsert?.[1]?.[2]).toBe(PROPERTY_ID);
-    expect(bookingInsert?.[1]?.[3]).toBe(JOB_ID);
+    expect(bookingInsert?.[1]?.[3]).toBeNull();
     expect(bookingInsert?.[1]?.[7]).toBe("general_repairs");
     expect(bookingInsert?.[1]?.[11]).toBe("TBD");
   });
@@ -321,5 +320,77 @@ describe("POST /api/v1/booking-requests/[id]/convert", () => {
     expect(res.status).toBe(409);
     const json = await res.json();
     expect(json.error.code).toBe("CONFLICT");
+  });
+  it("repair makes the job without a property when the lead has no address (TASK-275)", async () => {
+    mockClientQuery
+      .mockResolvedValueOnce({ rows: [] }) // BEGIN
+      .mockResolvedValueOnce({ rows: [] }) // set_config
+      .mockResolvedValueOnce({
+        rows: [{
+          id: REQUEST_ID, status: "pending", client_id: CLIENT_ID, property_id: null, job_id: null,
+          name: "Karen", email: null, phone: "+16035551234", service_category: "general_repairs",
+          service_description: 'Text: "pipes under the sink need insulating"', preferred_date: null,
+          preferred_time_slot: null, address: null, city: null, state: null, zip: null, access_notes: null,
+          preferred_contact: "sms", sms_consent: false,
+          intake_metadata: { source: "sms", job_title: "Insulate exposed pipes under sink" },
+        }],
+      }) // SELECT booking request FOR UPDATE
+      .mockResolvedValueOnce({ rows: [{ id: JOB_ID }] }) // INSERT job
+      .mockResolvedValueOnce({ rows: [] }) // UPDATE booking request
+      .mockResolvedValueOnce({ rows: [] }); // COMMIT
+
+    const res = await RepairPOST(new NextRequest(`${BASE}/repair`, { method: "POST" }));
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toMatchObject({ data: { clientId: CLIENT_ID, propertyId: null, jobId: JOB_ID } });
+
+    const sql = mockClientQuery.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(sql).not.toContain("INSERT INTO properties");
+    const jobInsert = mockClientQuery.mock.calls.find((call) => String(call[0]).includes("INSERT INTO jobs"));
+    expect(jobInsert?.[1]).toContain("Insulate exposed pipes under sink");
+    expect(jobInsert?.[1]).toContain(REQUEST_ID);
+  });
+
+  it("convert makes the job when the request has none, then books the site visit (TASK-275)", async () => {
+    const VISIT_ID = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
+    mockClientQuery
+      .mockResolvedValueOnce({ rows: [] }) // BEGIN
+      .mockResolvedValueOnce({ rows: [] }) // set_config
+      .mockResolvedValueOnce({
+        rows: [{
+          id: REQUEST_ID, status: "pending", client_id: CLIENT_ID, property_id: null, job_id: null, visit_id: null,
+          name: "Karen", email: null, phone: "+16035551234", service_category: null,
+          service_description: "Text lead", preferred_date: null, preferred_time_slot: null,
+          address: null, city: null, state: null, zip: null, access_notes: null,
+          preferred_contact: "sms", sms_consent: false, intake_metadata: null,
+        }],
+      }) // SELECT booking request FOR UPDATE
+      .mockResolvedValueOnce({ rows: [{ id: JOB_ID }] }) // INSERT job
+      .mockResolvedValueOnce({ rows: [] }) // UPDATE booking request links
+      .mockResolvedValueOnce({ rows: [{ status: "draft" }] }) // SELECT job FOR UPDATE
+      .mockResolvedValueOnce({ rows: [{ count: "0" }] }) // active site visits
+      .mockResolvedValueOnce({ rows: [{ id: VISIT_ID }] }) // INSERT visit
+      .mockResolvedValue({ rows: [{ id: REQUEST_ID, status: "assessment_booked" }] }); // history, UPDATE, COMMIT
+
+    const res = await ConvertPOST(new NextRequest(`${BASE}/convert`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ preferred_date: "2099-05-12", preferred_time_slot: "morning" }),
+    }));
+    expect(res.status).toBe(201);
+    const visitInsert = mockClientQuery.mock.calls.find((call) => String(call[0]).includes("INSERT INTO visits"));
+    expect(visitInsert?.[1]?.[1]).toBe(JOB_ID);
+  });
+
+  it("convert asks for a day when neither the request nor the call has one", async () => {
+    mockClientQuery
+      .mockResolvedValueOnce({ rows: [] }) // BEGIN
+      .mockResolvedValueOnce({ rows: [] }) // set_config
+      .mockResolvedValueOnce({ rows: [{ id: REQUEST_ID, status: "pending", job_id: null, visit_id: null, preferred_date: null }] })
+      .mockResolvedValueOnce({ rows: [] }); // ROLLBACK
+
+    const res = await ConvertPOST(new NextRequest(`${BASE}/convert`, { method: "POST", body: "{}" }));
+    expect(res.status).toBe(422);
+    const sql = mockClientQuery.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(sql).not.toContain("INSERT INTO jobs");
   });
 });

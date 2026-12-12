@@ -1877,7 +1877,8 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       });
       expect(made.isError, JSON.stringify(made.body)).toBe(false);
       r.request = made.body.request_id;
-      expect(made.body.job_id).toMatch(UUID);
+      // TASK-275: a request is a lead; booking the site visit makes the job.
+      expect(made.body.job_id).toBeNull();
 
       const listed = await call("list_booking_requests", { status: "pending" });
       expect(listed.body.requests.map((x: any) => x.id)).toContain(r.request);
@@ -1892,6 +1893,8 @@ describe.skipIf(!enabled)("write tools, price_estimate and events_since (ai_fsm_
       expect(conv.isError, JSON.stringify(conv.body)).toBe(false);
       const visit = (await admin.query("SELECT v.customer_notices_held FROM visits v JOIN booking_requests br ON br.visit_id = v.id WHERE br.id = $1", [r.request])).rows[0];
       expect(visit).toEqual({ customer_notices_held: true });
+      const linked = (await admin.query("SELECT job_id FROM booking_requests WHERE id = $1", [r.request])).rows[0];
+      expect(linked.job_id).toMatch(UUID);
     });
 
     it("quick_book makes the customer, property, job and a held visit in one step", async () => {
