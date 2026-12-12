@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { amountDueCents } from "../../invoices/payments";
 import { ToolUserError, type Executor, type Session, type ToolModule } from "./types";
 import { money, READ_ONLY } from "./shared";
 
@@ -38,7 +39,10 @@ type InvoiceRow = {
   status: string;
   total_cents: number;
   paid_cents: number;
+  deposit_cents: number;
 };
+
+const OWED_STATUSES = ["sent", "partial", "overdue"];
 
 export async function run(exec: Executor, ctx: Session, input: unknown): Promise<unknown> {
   const { job_id } = schema.parse(input);
@@ -70,14 +74,21 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
       [job_id, acct],
     ),
     exec.query<InvoiceRow>(
-      `SELECT id, invoice_number, status, total_cents, paid_cents
-         FROM invoices WHERE job_id = $1 AND account_id = $2`,
+      `SELECT id, invoice_number, status, total_cents, paid_cents, deposit_cents
+         FROM invoices WHERE job_id = $1 AND account_id = $2 ORDER BY created_at`,
       [job_id, acct],
     ),
   ]);
 
-  const invoiced = invoices.reduce((s, i) => s + i.total_cents, 0);
-  const paid = invoices.reduce((s, i) => s + i.paid_cents, 0);
+  // Void invoices are listed but never counted; only sent ones are owed, after
+  // deposit credit and payments (the same rule as the unpaid list).
+  const live = invoices.filter((i) => i.status !== "void");
+  const invoiced = live.filter((i) => i.status !== "draft").reduce((s, i) => s + i.total_cents, 0);
+  const paid = live.reduce((s, i) => s + i.paid_cents, 0);
+  const owed = live
+    .filter((i) => OWED_STATUSES.includes(i.status))
+    .reduce((s, i) => s + amountDueCents(i.total_cents, i.paid_cents, i.deposit_cents ?? 0), 0);
+  const drafted = live.filter((i) => i.status === "draft").reduce((s, i) => s + i.total_cents, 0);
 
   return {
     job: {
@@ -117,9 +128,11 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
     },
     invoices: {
       count: invoices.length,
+      // Sent, partial, overdue and paid; drafts are not_yet_sent; void never counts.
       total_invoiced: money(invoiced),
       total_paid: money(paid),
-      balance: money(invoiced - paid),
+      balance: money(owed),
+      ...(drafted ? { not_yet_sent: money(drafted) } : {}),
       entries: invoices.map((i) => ({
         id: i.id,
         invoice_number: i.invoice_number,
@@ -135,7 +148,7 @@ const tool: ToolModule = {
   name: "get_job_summary",
   title: "Job summary",
   description:
-    "Full picture of one job: details, customer, property, scheduled/completed visits, linked estimates, and invoice billing totals.",
+    "Full picture of one job: details, customer, property, scheduled/completed visits, linked estimates, and invoice billing totals (void invoices listed but not counted; balance is what sent invoices still owe after deposits and payments).",
   inputShape,
   annotations: READ_ONLY,
   run,

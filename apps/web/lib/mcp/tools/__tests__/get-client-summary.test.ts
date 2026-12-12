@@ -12,7 +12,7 @@ function handlers() {
     // Order matters: the payments query embeds a "FROM invoices" subquery, so
     // match these on their distinctive aggregate aliases, not the table name.
     { match: /SUM\(amount_cents\)/, rows: [{ total: 500000, last: "2026-06-01" }] },
-    { match: /SUM\(total_cents - paid_cents\)/, rows: [{ c: 2, balance: 180000 }] },
+    { match: /SUM\(GREATEST\(total_cents - GREATEST\(COALESCE\(deposit_cents, 0\), 0\) - paid_cents, 0\)\)/, rows: [{ c: 2, balance: 180000 }] },
     { match: /FROM estimates/, rows: [{ c: 1, t: 250000 }] },
   ];
 }

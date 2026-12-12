@@ -56,7 +56,8 @@ export async function run(exec: Executor, ctx: Session, input: unknown): Promise
         [client_id, acct],
       ),
       exec.query<InvoiceAggRow>(
-        `SELECT COUNT(*)::int AS c, COALESCE(SUM(total_cents - paid_cents), 0)::int AS balance
+        `SELECT COUNT(*)::int AS c,
+                COALESCE(SUM(GREATEST(total_cents - GREATEST(COALESCE(deposit_cents, 0), 0) - paid_cents, 0)), 0)::int AS balance
            FROM invoices
           WHERE client_id = $1 AND account_id = $2 AND status IN ('sent', 'partial', 'overdue')`,
         [client_id, acct],

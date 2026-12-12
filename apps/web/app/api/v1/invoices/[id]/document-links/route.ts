@@ -167,6 +167,12 @@ export const PATCH = withRole(["owner", "admin"], async (request, session) => {
         { status: 404 },
       );
     }
+    if (err.code === "23505") {
+      return NextResponse.json(
+        { error: { code: "CONFLICT", message: "That job already has a live final invoice; void or move that one first", traceId: session.traceId } },
+        { status: 409 },
+      );
+    }
     if (err.code === "IMMUTABLE_ENTITY" || err.code === "VALIDATION_ERROR") {
       return NextResponse.json(
         { error: { code: err.code, message: err.message, traceId: session.traceId } },
