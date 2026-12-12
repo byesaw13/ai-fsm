@@ -241,22 +241,43 @@ export async function createJobFromEstimate({
     };
   }
 
-  if (linkExistingJobId) {
-    await assertLinkableJob(client, accountId, est.client_id, linkExistingJobId);
+  // TASK-274: the request this estimate came from may have gained a job
+  // (site visit booked, or Create Job) after the estimate was drafted.
+  // Use that job rather than spawning a second one.
+  let requestJobId: string | null = null;
+  if (!linkExistingJobId && est.booking_request_id) {
+    const reqJob = await client.query<{ id: string }>(
+      `SELECT j.id
+         FROM booking_requests br
+         JOIN jobs j ON j.id = br.job_id AND j.account_id = br.account_id
+        WHERE br.id = $1
+          AND br.account_id = $2
+          AND j.client_id = $3
+          AND j.status IN ('draft', 'quoted', 'scheduled', 'in_progress')`,
+      [est.booking_request_id, accountId, est.client_id],
+    );
+    requestJobId = reqJob.rows[0]?.id ?? null;
+  }
+
+  const linkJobId = linkExistingJobId ?? requestJobId;
+  if (linkJobId) {
+    if (linkExistingJobId) {
+      await assertLinkableJob(client, accountId, est.client_id, linkExistingJobId);
+    }
     await client.query(`UPDATE estimates SET job_id = $1 WHERE id = $2`, [
-      linkExistingJobId,
+      linkJobId,
       estimateId,
     ]);
-    await backfillDepositJobId(client, accountId, estimateId, linkExistingJobId);
+    await backfillDepositJobId(client, accountId, estimateId, linkJobId);
     const wo = await promoteOrCreateWorkOrderFromEstimate({
       client,
       estimateId,
-      jobId: linkExistingJobId,
+      jobId: linkJobId,
       accountId,
       createdBy,
     });
     return {
-      jobId: linkExistingJobId,
+      jobId: linkJobId,
       created: false,
       linkedExisting: true,
       workOrderId: wo.workOrderId,

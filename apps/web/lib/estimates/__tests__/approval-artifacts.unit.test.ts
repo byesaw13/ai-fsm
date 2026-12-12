@@ -257,6 +257,8 @@ describe("createJobFromEstimate", () => {
         }],
         rowCount: 1,
       },
+      // TASK-274: the request has no open job yet
+      { rows: [], rowCount: 0 },
       // findRecentClientWork — none
       { rows: [], rowCount: 0 },
       // Job INSERT
@@ -355,6 +357,43 @@ describe("createJobFromEstimate", () => {
         (call[0] as string).includes("ORDER BY"),
     );
     expect(openJobLookups).toHaveLength(0);
+  });
+
+  it("uses the job the request gained after the estimate was drafted (TASK-274)", async () => {
+    const { createJobFromEstimate } = await import("../create-job-db");
+
+    const client = makeClient([
+      {
+        rows: [{
+          id: "est-1", status: "approved",
+          client_id: "c1", property_id: "p1", job_id: null,
+          booking_request_id: "br-1", notes: null, total_cents: 10000,
+          pricing_mode: "flat_rate",
+          client_name: "Bob", property_address: null,
+        }],
+        rowCount: 1,
+      },
+      { rows: [{ id: "visit-job-1" }], rowCount: 1 }, // request's open job
+      { rows: [], rowCount: 1 }, // UPDATE estimates.job_id
+      { rows: [], rowCount: 0 }, // backfill deposit
+      { rows: [{ id: "wo-1" }], rowCount: 1 }, // existing WO
+    ]);
+
+    const result = await createJobFromEstimate({
+      client,
+      estimateId: "est-1",
+      accountId: "acct-1",
+      createdBy: "user-1",
+    });
+
+    expect(result.jobId).toBe("visit-job-1");
+    expect(result.created).toBe(false);
+    const calls = (client.query as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls[1][1]).toEqual(["br-1", "acct-1", "c1"]);
+    expect(calls[2][1]).toEqual(["visit-job-1", "est-1"]);
+    expect(
+      calls.filter((c: unknown[]) => String(c[0]).includes("INSERT INTO jobs")),
+    ).toHaveLength(0);
   });
 
   it("links to an existing job only when the operator passes the id", async () => {
