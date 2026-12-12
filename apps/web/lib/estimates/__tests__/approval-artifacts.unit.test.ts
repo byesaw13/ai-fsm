@@ -257,7 +257,7 @@ describe("createJobFromEstimate", () => {
         }],
         rowCount: 1,
       },
-      // TASK-274: the request has no open job yet
+      // TASK-275: the request has no open job yet
       { rows: [], rowCount: 0 },
       // findRecentClientWork — none
       { rows: [], rowCount: 0 },
@@ -359,7 +359,7 @@ describe("createJobFromEstimate", () => {
     expect(openJobLookups).toHaveLength(0);
   });
 
-  it("uses the job the request gained after the estimate was drafted (TASK-274)", async () => {
+  it("uses the job the request gained after the estimate was drafted (TASK-275)", async () => {
     const { createJobFromEstimate } = await import("../create-job-db");
 
     const client = makeClient([
