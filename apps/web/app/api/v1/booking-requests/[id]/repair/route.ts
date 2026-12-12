@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { withRole } from "@/lib/auth/middleware";
 import { getPool } from "@/lib/db";
 import { logger } from "@/lib/logger";
-import { repairBookingRequestPipelineLinks } from "../../../../../../lib/intake/records";
+import { ensureBookingRequestJob } from "../../../../../../lib/intake/records";
 
 export const dynamic = "force-dynamic";
 
@@ -63,27 +63,9 @@ export const POST = withRole(["owner", "admin"], async (request: NextRequest, se
       );
     }
 
-    const repaired = await repairBookingRequestPipelineLinks(client, {
-      id,
+    const repaired = await ensureBookingRequestJob(client, br, {
       accountId: session.accountId,
-      createdByUserId: session.userId,
-      clientId: br.client_id,
-      propertyId: br.property_id,
-      jobId: br.job_id,
-      name: br.name,
-      email: br.email,
-      phone: br.phone,
-      serviceCategory: br.service_category,
-      serviceDescription: br.service_description,
-      preferredDate: br.preferred_date,
-      preferredTimeSlot: br.preferred_time_slot,
-      address: br.address,
-      city: br.city,
-      state: br.state,
-      zip: br.zip,
-      accessNotes: br.access_notes,
-      preferredContact: br.preferred_contact,
-      smsConsent: br.sms_consent,
+      userId: session.userId,
     });
 
     await client.query("COMMIT");

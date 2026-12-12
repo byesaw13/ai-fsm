@@ -41,7 +41,8 @@ export type IntakeRecordResult = {
   bookingId: string;
   clientId: string;
   propertyId: string | null;
-  jobId: string;
+  /** Requests are leads: no job until the owner books, estimates or creates one (TASK-275). */
+  jobId: string | null;
   routingPath: "site_visit" | "remote_estimate" | "pending";
 };
 
@@ -55,17 +56,19 @@ export type ExistingBookingRequestInput = {
   name: string;
   email?: string | null;
   phone?: string | null;
-  serviceCategory: string;
+  serviceCategory: string | null;
   serviceDescription?: string | null;
-  preferredDate: string;
+  preferredDate: string | null;
   preferredTimeSlot?: string | null;
-  address: string;
+  address: string | null;
   city?: string | null;
   state?: string | null;
   zip?: string | null;
   accessNotes?: string | null;
   preferredContact?: PreferredContact | null;
   smsConsent?: boolean | null;
+  /** Job title to use when one is made (e.g. the title an SMS lead was filed under). */
+  title?: string | null;
 };
 
 const JOB_TYPE_BY_CATEGORY: Record<string, string> = {
@@ -84,30 +87,6 @@ function titleCaseCategory(category: string): string {
   return category
     .replace(/_/g, " ")
     .replace(/\b\w/g, (char) => char.toUpperCase());
-}
-
-async function resolveCreatedByUserId(
-  client: PoolClient,
-  accountId: string,
-  userId?: string | null
-): Promise<string> {
-  if (userId) return userId;
-
-  const { rows } = await client.query<{ id: string }>(
-    `SELECT id
-     FROM users
-     WHERE account_id = $1
-       AND role IN ('owner', 'admin')
-     ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END, created_at ASC
-     LIMIT 1`,
-    [accountId]
-  );
-
-  if (!rows[0]?.id) {
-    throw new Error("No owner or admin user is available to own intake-created jobs");
-  }
-
-  return rows[0].id;
 }
 
 async function findOrCreateClient(
@@ -240,11 +219,6 @@ export async function createIntakeRecords(
   client: PoolClient,
   input: IntakeRecordInput
 ): Promise<IntakeRecordResult> {
-  const createdByUserId = await resolveCreatedByUserId(
-    client,
-    input.accountId,
-    input.createdByUserId
-  );
   const clientId = await findOrCreateClient(client, input);
   const address = input.address?.trim() || null;
   const propertyId = address
@@ -252,19 +226,9 @@ export async function createIntakeRecords(
     : input.existingPropertyId ?? null;
 
   const serviceCategory = input.serviceCategory?.trim() || null;
-  const jobType = (serviceCategory && JOB_TYPE_BY_CATEGORY[serviceCategory]) || "custom";
-  const categoryLabel = serviceCategory ? titleCaseCategory(serviceCategory) : "Request";
-
-  const { id: jobId } = await createJob(client, {
-    account_id: input.accountId,
-    client_id: clientId,
-    property_id: propertyId,
-    title: `${categoryLabel} - ${input.name}`,
-    description: input.serviceDescription,
-    status: "draft",
-    job_type: jobType,
-    created_by: createdByUserId,
-  });
+  // TASK-275: a request is intake evidence, not a work object. The job is made
+  // when the owner books a site visit, approves an estimate or presses Create Job.
+  const jobId = null;
 
   const routingPath = input.routingPath ?? "pending";
 
@@ -342,7 +306,7 @@ export async function repairBookingRequestPipelineLinks(
     name: input.name,
     email: input.email || null,
     phone: input.phone || null,
-    serviceCategory: input.serviceCategory,
+    serviceCategory: input.serviceCategory ?? null,
     serviceDescription: input.serviceDescription || "Intake request created before pipeline linking was enabled.",
     preferredDate: input.preferredDate,
     preferredTimeSlot: input.preferredTimeSlot || null,
@@ -357,7 +321,9 @@ export async function repairBookingRequestPipelineLinks(
   };
 
   const clientId = input.clientId || await findOrCreateClient(client, normalized);
-  const propertyId = input.propertyId || await findOrCreateProperty(client, normalized, clientId);
+  // A text or phone lead often has no address yet: the job is made without a property.
+  const propertyId =
+    input.propertyId || (normalized.address?.trim() ? await findOrCreateProperty(client, normalized, clientId) : null);
   let jobId = input.jobId ?? null;
 
   if (!jobId) {
@@ -369,10 +335,11 @@ export async function repairBookingRequestPipelineLinks(
       account_id: normalized.accountId,
       client_id: clientId,
       property_id: propertyId,
-      title: `${categoryLabel} - ${normalized.name}`,
+      title: input.title?.trim() || `${categoryLabel} - ${normalized.name}`,
       description: normalized.serviceDescription,
       status: "draft",
       job_type: jobType,
+      booking_request_id: input.id,
       created_by: normalized.createdByUserId ?? null,
     }));
   }
@@ -394,4 +361,61 @@ export async function repairBookingRequestPipelineLinks(
     jobId,
     routingPath: "pending" as const,
   };
+}
+
+/** A booking_requests row as SELECT * returns it (the columns the job needs). */
+export type BookingRequestRow = {
+  id: string;
+  client_id: string | null;
+  property_id: string | null;
+  job_id: string | null;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  service_category: string | null;
+  service_description: string | null;
+  preferred_date: string | null;
+  preferred_time_slot: string | null;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  zip: string | null;
+  access_notes: string | null;
+  preferred_contact: PreferredContact | null;
+  sms_consent: boolean | null;
+  intake_metadata?: Record<string, string> | null;
+};
+
+/**
+ * The request's job, made now if it has none (TASK-275). Call inside the
+ * caller's transaction with the request row locked FOR UPDATE.
+ */
+export async function ensureBookingRequestJob(
+  client: PoolClient,
+  br: BookingRequestRow,
+  ctx: { accountId: string; userId: string }
+): Promise<IntakeRecordResult> {
+  return repairBookingRequestPipelineLinks(client, {
+    id: br.id,
+    accountId: ctx.accountId,
+    createdByUserId: ctx.userId,
+    clientId: br.client_id,
+    propertyId: br.property_id,
+    jobId: br.job_id,
+    name: br.name,
+    email: br.email,
+    phone: br.phone,
+    serviceCategory: br.service_category,
+    serviceDescription: br.service_description,
+    preferredDate: br.preferred_date,
+    preferredTimeSlot: br.preferred_time_slot,
+    address: br.address,
+    city: br.city,
+    state: br.state,
+    zip: br.zip,
+    accessNotes: br.access_notes,
+    preferredContact: br.preferred_contact,
+    smsConsent: br.sms_consent,
+    title: br.intake_metadata?.job_title ?? null,
+  });
 }

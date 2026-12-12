@@ -20,6 +20,7 @@ export const SMS_JOB_TYPES = [
 export type SmsJobType = (typeof SMS_JOB_TYPES)[number];
 
 export type SmsConfidence = "high" | "medium" | "low";
+export type SmsFit = "accept" | "decline" | "unsure";
 
 export interface SmsClassification {
   is_business: boolean;
@@ -34,6 +35,10 @@ export interface SmsClassification {
   reply: string;
   /** id of the open estimate an approval/question refers to, or null */
   target_estimate_id: string | null;
+  /** new_inquiry only: is this work Dovetails takes? The owner still decides. */
+  fit: SmsFit;
+  /** one short sentence on the fit, or "" */
+  fit_reason: string;
 }
 
 /** Names the model emits when it can't find a real one — treat as "no name". */
@@ -64,7 +69,12 @@ const CLASSIFY_TOOL: Anthropic.Tool = {
         description:
           "false ONLY for spam, scams, automated verification codes, wrong numbers, or clearly personal texts. A real person's cancellation, approval, follow-up, scheduling note, or question IS business.",
       },
-      message_type: { type: "string", enum: SMS_MESSAGE_TYPES as unknown as string[] },
+      message_type: {
+        type: "string",
+        enum: SMS_MESSAGE_TYPES as unknown as string[],
+        description:
+          "new_inquiry ONLY when the sender names specific work they want done, or asks for a quote or a visit for it. A greeting, 'is this Nick?', 'are you available?', a price question with no job named, or anything you can't place is question or other_business, not new_inquiry. A text about work already under way with this customer is follow_up.",
+      },
       confidence: {
         type: "string",
         enum: ["high", "medium", "low"],
@@ -89,6 +99,16 @@ const CLASSIFY_TOOL: Anthropic.Tool = {
         description:
           "Warm, professional reply under 160 chars, signed 'Nick @ Dovetails'. Use the customer's history when relevant.",
       },
+      fit: {
+        type: "string",
+        enum: ["accept", "decline", "unsure"],
+        description:
+          "For new_inquiry: accept = work we take; decline = work we refer out; unsure = can't tell, outside the list, or mixed. For other types use unsure.",
+      },
+      fit_reason: {
+        type: "string",
+        description: "One short sentence on the fit for new_inquiry (under 120 chars); empty string otherwise.",
+      },
       target_estimate_id: {
         type: ["string", "null"],
         description:
@@ -97,12 +117,19 @@ const CLASSIFY_TOOL: Anthropic.Tool = {
     },
     required: [
       "is_business", "message_type", "confidence", "customer_name", "job_title",
-      "job_type", "description", "urgency", "reply", "target_estimate_id",
+      "job_type", "description", "urgency", "reply", "target_estimate_id", "fit", "fit_reason",
     ],
   },
 };
 
-const SYSTEM_PROMPT = `You are the intake assistant for Dovetails Services LLC, a handyman and woodworking business owned by Nick Garon in New England. You read inbound SMS to the business line and classify them so the right action is taken. Be accurate and concise. Use the customer's history (provided) to write informed replies and to link approvals/questions to the correct open estimate. The history can include other jobs at other addresses: never move an address, town or person from one job into another. If this message continues a conversation about an open job, it is a follow_up, not a new_inquiry. Always call the classify_sms tool.`;
+const SYSTEM_PROMPT = `You are the intake assistant for Dovetails Home Services, a handyman and woodworking business owned by Nick Garon in southern New Hampshire and northern Massachusetts. You read inbound SMS to the business line and classify them so the right action is taken. Be accurate and concise. Use the customer's history (provided) to write informed replies and to link approvals/questions to the correct open estimate. The history can include other jobs at other addresses: never move an address, town or person from one job into another. If this message continues a conversation about an open job, it is a follow_up, not a new_inquiry.
+
+A new_inquiry becomes a lead the owner reviews, so be strict: it must name specific work. When in doubt, it is not a new_inquiry, and use low confidence rather than guessing.
+
+Work we take: carpentry and furniture, custom woodworking, mounting and installs, small maintenance and home-care visits, general repairs and punch lists, painting and finishes, realtor pre-listing work, seasonal outdoor work, and basic plumbing or electrical that needs no licensed trade (swap a faucet, fixture, switch or outlet cover).
+Work we refer out: panel or breaker work and electrical hazards, active leaks and plumbing beyond basics, structural work, roofing, HVAC systems, and anywhere outside NH and MA.
+
+Always call the classify_sms tool.`;
 
 /**
  * Safe fallback when the model is unavailable or errors. Marked `low` confidence
@@ -121,6 +148,8 @@ function fallback(message: string): SmsClassification {
     urgency: "flexible",
     reply: "Thanks for reaching out — I'll follow up shortly. — Nick @ Dovetails",
     target_estimate_id: null,
+    fit: "unsure",
+    fit_reason: "",
   };
 }
 
@@ -162,14 +191,21 @@ export async function classifySms(params: {
         ? raw.target_estimate_id
         : null;
 
+    const fit: SmsFit = (["accept", "decline", "unsure"] as const).includes(raw.fit as SmsFit)
+      ? (raw.fit as SmsFit)
+      : "unsure";
+
     return {
+      // A missing answer is kept as business but routed to review (confidence low), never auto-filed.
       is_business: raw.is_business ?? true,
       message_type: (SMS_MESSAGE_TYPES as readonly string[]).includes(raw.message_type as string)
         ? (raw.message_type as SmsMessageType)
         : "other_business",
-      confidence: (["high", "medium", "low"] as const).includes(raw.confidence as SmsConfidence)
-        ? (raw.confidence as SmsConfidence)
-        : "low",
+      confidence:
+        typeof raw.is_business === "boolean" &&
+        (["high", "medium", "low"] as const).includes(raw.confidence as SmsConfidence)
+          ? (raw.confidence as SmsConfidence)
+          : "low",
       customer_name: cleanName(raw.customer_name),
       job_title: raw.job_title ?? null,
       job_type: (SMS_JOB_TYPES as readonly string[]).includes(raw.job_type as string)
@@ -183,6 +219,8 @@ export async function classifySms(params: {
         : "flexible",
       reply: raw.reply ?? "Thanks for reaching out — I'll follow up shortly. — Nick @ Dovetails",
       target_estimate_id: targetEstimateId,
+      fit,
+      fit_reason: (raw.fit_reason ?? "").trim().slice(0, 200),
     };
   } catch {
     return fallback(message);

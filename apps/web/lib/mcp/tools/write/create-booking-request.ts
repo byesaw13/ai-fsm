@@ -23,7 +23,7 @@ const tool: WriteToolModule = {
   name: "create_booking_request",
   title: "Log a lead",
   description:
-    "Log a new lead as a booking request (name, phone or email, what they want); it also files the customer and a draft job, matching an existing customer by phone or email. Text consent starts off; nothing is sent. Use when someone asks for work by phone or in person.",
+    "Log a new lead as a booking request (name, phone or email, what they want); it also files the customer, matching an existing customer by phone or email. No job yet: convert_booking_request (site visit) or an approved estimate makes it. Text consent starts off; nothing is sent. Use when someone asks for work by phone or in person.",
   inputShape,
   annotations: DESTRUCTIVE,
   hiddenFrom: ["dovetails-os"],

@@ -20,7 +20,7 @@ vi.mock("@/lib/sms/gateway", () => ({
   sendSmsViaGateway: vi.fn(),
 }));
 vi.mock("@/lib/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
-vi.mock("@/lib/jobs/create-job", () => ({ createJob: vi.fn() }));
+vi.mock("@/lib/sms/lead", () => ({ fileSms: vi.fn() }));
 
 
 import { NextRequest } from "next/server";

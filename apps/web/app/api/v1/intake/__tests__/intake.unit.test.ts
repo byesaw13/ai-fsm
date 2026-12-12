@@ -96,7 +96,7 @@ beforeEach(() => {
 });
 
 describe("POST /api/v1/intake", () => {
-  it("creates linked client, property, job, and booking request records", async () => {
+  it("creates linked client, property and booking request records, but no job (TASK-275)", async () => {
     const { POST } = await import("../route");
 
     mockClientQuery
@@ -107,7 +107,6 @@ describe("POST /api/v1/intake", () => {
       .mockResolvedValueOnce({ rows: [{ id: CLIENT_ID }] }) // INSERT client
       .mockResolvedValueOnce({ rows: [] }) // SELECT property
       .mockResolvedValueOnce({ rows: [{ id: PROPERTY_ID }] }) // INSERT property
-      .mockResolvedValueOnce({ rows: [{ id: JOB_ID }] }) // INSERT job
       .mockResolvedValueOnce({ rows: [{ id: BOOKING_ID }] }) // INSERT booking_request
       .mockResolvedValueOnce({ rows: [] }) // SELECT duplicate candidates
       .mockResolvedValueOnce({ rows: [] }); // COMMIT
@@ -119,7 +118,7 @@ describe("POST /api/v1/intake", () => {
       id: BOOKING_ID,
       clientId: CLIENT_ID,
       propertyId: PROPERTY_ID,
-      jobId: JOB_ID,
+      jobId: null,
       routing_path: expect.stringMatching(/^(site_visit|remote_estimate|pending)$/),
     });
 
@@ -127,7 +126,7 @@ describe("POST /api/v1/intake", () => {
     expect(sql).toContain("INSERT INTO booking_requests");
     expect(sql).toContain("INSERT INTO clients");
     expect(sql).toContain("INSERT INTO properties");
-    expect(sql).toContain("INSERT INTO jobs");
+    expect(sql).not.toContain("INSERT INTO jobs");
 
     const insertCall = mockClientQuery.mock.calls.find((call) =>
       String(call[0]).includes("INSERT INTO booking_requests")
@@ -135,24 +134,10 @@ describe("POST /api/v1/intake", () => {
     expect(insertCall?.[1]?.[0]).toBe(OWNER_SESSION.accountId);
     expect(insertCall?.[1]?.[1]).toBe(CLIENT_ID);
     expect(insertCall?.[1]?.[2]).toBe(PROPERTY_ID);
-    expect(insertCall?.[1]?.[3]).toBe(JOB_ID);
+    expect(insertCall?.[1]?.[3]).toBeNull();
     expect(insertCall?.[1]?.[16]).toBe("email");
     expect(insertCall?.[1]?.[17]).toBe(false);
     expect(insertCall?.[1]?.[18]).toBe("staff_intake");
-
-    const jobInsert = mockClientQuery.mock.calls.find((call) =>
-      String(call[0]).includes("INSERT INTO jobs")
-    );
-    expect(jobInsertValues(jobInsert!)).toMatchObject({
-      account_id: OWNER_SESSION.accountId,
-      client_id: CLIENT_ID,
-      property_id: PROPERTY_ID,
-      title: "General Repairs - Jane Client",
-      description: "Door latch is loose and needs adjustment.",
-      status: "draft",
-      job_type: "repair",
-      created_by: OWNER_SESSION.userId,
-    });
 
     const duplicateSelect = mockClientQuery.mock.calls.find((call) =>
       String(call[0]).includes("status NOT IN ('cancelled','converted','lost','duplicate')")
@@ -175,7 +160,6 @@ describe("POST /api/v1/intake", () => {
       .mockResolvedValueOnce({ rows: [] }) // SELECT client by email
       .mockResolvedValueOnce({ rows: [] }) // SELECT client by phone
       .mockResolvedValueOnce({ rows: [{ id: CLIENT_ID }] }) // INSERT client
-      .mockResolvedValueOnce({ rows: [{ id: JOB_ID }] }) // INSERT job
       .mockResolvedValueOnce({ rows: [{ id: BOOKING_ID }] }) // INSERT booking_request
       .mockResolvedValueOnce({ rows: [] }) // SELECT duplicate candidates
       .mockResolvedValueOnce({ rows: [] }); // COMMIT
@@ -197,11 +181,7 @@ describe("POST /api/v1/intake", () => {
 
     const sql = mockClientQuery.mock.calls.map((call) => String(call[0])).join("\n");
     expect(sql).not.toContain("INSERT INTO properties");
-
-    const jobInsert = mockClientQuery.mock.calls.find((call) =>
-      String(call[0]).includes("INSERT INTO jobs")
-    );
-    expect(jobInsertValues(jobInsert!)).toMatchObject({ property_id: null, title: "Request - John Smith" });
+    expect(sql).not.toContain("INSERT INTO jobs");
   });
 
   it("returns 400 for missing required fields", async () => {

@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createJob } from "@/lib/jobs/create-job";
 import { z } from "zod";
-import { getPool, query, queryOne } from "@/lib/db";
+import { query, queryOne } from "@/lib/db";
 import { logger } from "@/lib/logger";
 import { randomUUID } from "crypto";
 import { normalizePhone } from "@/lib/phone";
-import { getClientContext } from "@/lib/sms/context";
+import { getClientContext, getNumberContext } from "@/lib/sms/context";
 import { classifySms, type SmsClassification } from "@/lib/sms/classify";
 import { phoneDigits } from "@/lib/clients/match";
 import { logCommunication, phoneEventLogged } from "@/lib/communications-log";
@@ -22,6 +21,7 @@ import {
 import { isSmsGatewayConfigured, sendSmsViaGateway } from "@/lib/sms/gateway";
 import { logOutboundSms } from "@/lib/sms/outbound";
 import { phoneAppAuthorized } from "@/lib/phone-app/ingest";
+import { fileSms, type SmsFiling } from "@/lib/sms/lead";
 
 export const dynamic = "force-dynamic";
 
@@ -32,8 +32,6 @@ const bodySchema = z.object({
   message: z.string().min(1).max(2000),
   external_id: z.string().max(255).optional(),
 });
-
-const ACTIVE_JOB_STATUSES = ["draft", "quoted", "scheduled", "in_progress"];
 
 // ── owner account discovery (cached) ───────────────────────────────────────
 let _accountId: string | null = null;
@@ -216,27 +214,6 @@ async function handleSmsKeyword(opts: {
   });
 }
 
-async function createDraftJob(
-  accountId: string,
-  clientId: string,
-  userId: string,
-  ai: SmsClassification,
-  message: string
-): Promise<string> {
-  const job = await createJob(getPool(), {
-    account_id: accountId,
-    client_id: clientId,
-    title: ai.job_title ?? "SMS Inquiry",
-    description: [`Original SMS: "${message}"`, ai.description ? `\nDetails: ${ai.description}` : ""]
-      .filter(Boolean)
-      .join(""),
-    status: "draft",
-    job_type: ai.job_type,
-    created_by: userId,
-  });
-  return job.id;
-}
-
 // ── notification rendering ──────────────────────────────────────────────────
 const TYPE_LABEL: Record<SmsClassification["message_type"], [string, string]> = {
   new_inquiry: ["🆕", "New inquiry"],
@@ -256,7 +233,7 @@ function buildNotification(
   const who = opts.isNewClient ? "New customer" : "Existing customer";
   const detail =
     ai.message_type === "new_inquiry"
-      ? `🔧 ${ai.job_title ?? "Inquiry"} (${ai.job_type})`
+      ? `🔧 ${ai.job_title ?? "Inquiry"} (${ai.job_type})${ai.fit === "decline" ? `\n⚠️ Likely refer out${ai.fit_reason ? `: ${ai.fit_reason}` : ""}` : ""}`
       : `💬 ${ai.description}`;
   const title = `${emoji} ${label}: ${ai.job_title ?? opts.clientName ?? opts.phone}`;
   const body = [
@@ -549,9 +526,12 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  const digits = phoneDigits(phone);
   const context = existing
     ? await getClientContext(accountId, existing.id)
-    : { openEstimates: [], recentJobs: [], recentMessages: [] };
+    : digits
+      ? await getNumberContext(accountId, digits)
+      : { openEstimates: [], recentJobs: [], recentMessages: [] };
   const ai = await classifySms({ message, phone, context });
 
   if (!ai.is_business) {
@@ -559,42 +539,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ skipped: true, reason: "not_business" });
   }
 
-  // Resolve the client (create now if new)
-  let clientId: string;
-  let clientName: string;
-  let isNewClient: boolean;
-  if (existing) {
-    clientId = existing.id;
-    clientName = existing.name;
-    isNewClient = false;
-  } else {
-    const [created] = await query<{ id: string }>(
-      `INSERT INTO clients (account_id, name, phone, notes)
-       VALUES ($1, $2, $3, $4) RETURNING id`,
-      [
-        accountId,
-        ai.customer_name ?? `SMS Lead (${phone})`,
-        phone,
-        `Created automatically from SMS.\n\nFirst message: "${message}"`,
-      ]
-    );
-    clientId = created.id;
-    clientName = ai.customer_name ?? `SMS Lead (${phone})`;
-    isNewClient = true;
-  }
-
-  // Claim idempotency BEFORE any side effects: insert the inbound row now (no
-  // job linkage yet). If a concurrent delivery of the same external_id already
-  // claimed it, bail before creating jobs/action items. The job_id is back-
-  // filled after routing.
+  // Claim idempotency BEFORE any side effects: insert the inbound row now. If a
+  // concurrent delivery of the same external_id already claimed it, bail
+  // before creating a client or a lead. Links are back-filled after filing.
   const commsId = await logCommunication({
-    counterpartAddress: phoneDigits(phone),
+    counterpartAddress: digits,
     accountId,
     channel: "sms",
     direction: "inbound",
     // "received" = we ingested the inbound SMS (not that we texted back)
     outcome: "received",
-    clientId,
+    clientId: existing?.id ?? null,
     jobId: null,
     bodyPreview: message.slice(0, 1000),
     externalId: external_id ?? null,
@@ -605,14 +560,37 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ duplicate: true });
   }
 
+  // ── filing (TASK-275: texts never make jobs; a lead is reviewed first) ──
+  // A guess (low confidence) never creates anything. From an unknown number it
+  // does not even make a client: the text waits on the number for the owner.
   const lowConfidence = ai.confidence === "low";
-  const activeJob = context.recentJobs.find((j) => ACTIVE_JOB_STATUSES.includes(j.status)) ?? null;
-  const activeJobId = activeJob?.id ?? null;
+  let filing: SmsFiling | null = null;
+  let fileError = false;
+  if (existing || !lowConfidence) {
+    try {
+      filing = await fileSms({
+        accountId,
+        phone,
+        message,
+        ai,
+        existingClient: existing ? { id: existing.id, name: existing.name } : null,
+        makeLead: ai.message_type === "new_inquiry" && !lowConfidence,
+      });
+    } catch (err) {
+      fileError = true;
+      logger.error("SMS filing failed", err as Error, { traceId });
+    }
+  }
+
+  const clientId = filing?.clientId ?? existing?.id ?? null;
+  const clientName = filing?.clientName ?? existing?.name ?? ai.customer_name ?? phone;
+  const isNewClient = filing?.isNewClient ?? !existing;
+  const jobId = filing?.job?.id ?? null;
+  const requestId = filing?.requestId ?? null;
 
   // ── intent routing (confirm-first; never auto-mutates estimates) ────────
-  let jobId: string | null = null;
   let estimateToConfirm: string | null = null;
-  let needsReview = lowConfidence;
+  let needsReview = lowConfidence || fileError;
   let actionLine = "✅ Logged to customer record";
 
   if (ai.message_type === "approval") {
@@ -627,36 +605,26 @@ export async function POST(req: NextRequest) {
       needsReview = true;
       actionLine = "⚠️ Approval received — no single open estimate to match";
     }
-  } else if (ai.message_type === "new_inquiry") {
-    // One open job per customer conversation: a second text about a job
-    // already in progress is added to it, not made into another draft. If it
-    // really is a new request, the owner splits it off in the app.
-    if (activeJobId) {
-      jobId = activeJobId;
-      actionLine = `📎 Added to open job: ${activeJob?.title ?? "untitled"}`;
-    } else {
-      jobId = await createDraftJob(accountId, clientId, userId, ai, message);
-      actionLine = "✅ Draft job created";
-    }
+  } else if (ai.message_type === "new_inquiry" && filing) {
+    if (filing.job) actionLine = `📎 Added to open job: ${filing.job.title}`;
+    else if (filing.requestCreated) actionLine = "🆕 New lead — review the request";
+    else if (filing.requestId) actionLine = "📎 Added to open request";
   } else if (ai.message_type === "cancellation") {
-    jobId = activeJobId;
     actionLine = "❌ Cancellation flagged — review the job";
-  } else {
-    // follow_up / scheduling / question / other_business
-    jobId = activeJobId;
   }
 
-  // Review queue: low-confidence (or unmatched approval) messages are flagged
-  // and filed on the customer's open job when there is one. A guess never
-  // creates a job: the text stays on the customer record for the owner.
-  if (needsReview) {
-    if (!jobId) jobId = activeJobId;
-    if (ai.message_type !== "approval") actionLine = "🔎 Needs review (low confidence)";
-  }
+  if (fileError) actionLine = "⚠️ Could not file this text — review it";
+  else if (!filing) actionLine = "🔎 Unknown number, unclear text — not filed";
+  else if (lowConfidence && ai.message_type !== "approval") actionLine = "🔎 Needs review (low confidence)";
 
-  // Back-fill the job linkage onto the claimed inbound row.
-  if (commsId && jobId) {
-    await query(`UPDATE communications_log SET job_id = $1 WHERE id = $2`, [jobId, commsId]);
+  // Back-fill the links onto the claimed inbound row.
+  if (commsId && (clientId || jobId || requestId)) {
+    await query(
+      `UPDATE communications_log
+          SET client_id = COALESCE(client_id, $2), job_id = $3, booking_request_id = $4
+        WHERE id = $1`,
+      [commsId, clientId, jobId, requestId]
+    );
   }
   if (commsId && ai.reply.trim()) {
     await query(`UPDATE communications_log SET suggested_reply = $1 WHERE id = $2`, [
@@ -666,7 +634,7 @@ export async function POST(req: NextRequest) {
   }
 
   logger.info("SMS ingested", {
-    traceId, clientId, jobId, type: ai.message_type, confidence: ai.confidence, estimateToConfirm,
+    traceId, clientId, jobId, requestId, type: ai.message_type, confidence: ai.confidence, estimateToConfirm,
   });
 
   const notification = buildNotification(ai, { phone, clientName, isNewClient, actionLine });
@@ -674,6 +642,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({
     client_id: clientId,
     job_id: jobId,
+    request_id: requestId,
     message_type: ai.message_type,
     confidence: ai.confidence,
     is_new_client: isNewClient,
